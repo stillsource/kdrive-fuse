@@ -1,6 +1,7 @@
 package di_test
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -47,6 +48,19 @@ var _ = Describe("DI Container", func() {
 		cfg.UploadBaseURL = "https://upload.example.test/2/drive"
 		c := di.NewContainer(cfg)
 		Expect(c.Client()).NotTo(BeNil())
+	})
+
+	// Without a metrics address the registry is nil. A cache miss must not
+	// call it: the miss below fails on the download, not on a nil pointer.
+	It("ContentCache with no metrics survives a cache miss", func() {
+		cfg := baseConfig(GinkgoT().TempDir())
+		cfg.BaseURL = "http://127.0.0.1:1"
+		cache, err := di.NewContainer(cfg).ContentCache()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(func() {
+			_, err = cache.Open(context.Background(), 1, 1, 10)
+		}).NotTo(Panic())
+		Expect(err).To(HaveOccurred())
 	})
 
 	It("ContentCache creates the cache dir and memoizes", func() {
