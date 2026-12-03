@@ -141,6 +141,43 @@ var _ = Describe("TwoWay", func() {
 		_ = res
 	})
 
+	It("heals an entry stored with remote id 0 instead of pulling it again", func() {
+		// Entry as written by v1.0.2 for a file above 16 MB (#47).
+		m := manifest.New()
+		m.Set("big.bin", manifest.Entry{Size: 5, LocalMtime: 100, RemoteID: 0, RemoteMtime: 0})
+		saveManifest(m, mpath)
+		writeTempFileWithMtime(root, "big.bin", "hello", 100)
+		files.folders[1] = []domain.FileInfo{
+			{ID: 10, Name: "big.bin", Type: domain.FileTypeFile, Size: 5, LastModifiedAt: 999},
+		}
+		files.byID[10] = files.folders[1][0]
+
+		opts := syncer.TwoWayOptions{LocalRoot: root, Jobs: 1, DeleteThreshold: 0.5}
+		res, err := syncer.TwoWay(context.Background(), opts, files, 1, mpath, out)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Pulled).To(Equal(0))
+		Expect(res.Pushed).To(Equal(0))
+
+		got, err := manifest.Load(mpath)
+		Expect(err).NotTo(HaveOccurred())
+		e, _ := got.Get("big.bin")
+		Expect(e.RemoteID).To(Equal(int64(10)))
+		Expect(e.RemoteMtime).To(Equal(int64(999)))
+	})
+
+	It("uploads an entry with remote id 0 that is gone remotely, instead of deleting it locally", func() {
+		m := manifest.New()
+		m.Set("big.bin", manifest.Entry{Size: 5, LocalMtime: 100, RemoteID: 0, RemoteMtime: 0})
+		saveManifest(m, mpath)
+		writeTempFileWithMtime(root, "big.bin", "hello", 100)
+
+		opts := syncer.TwoWayOptions{LocalRoot: root, Jobs: 1, DeleteThreshold: 1}
+		res, err := syncer.TwoWay(context.Background(), opts, files, 1, mpath, out)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Pushed).To(Equal(1))
+		Expect(filepath.Join(root, "big.bin")).To(BeAnExistingFile())
+	})
+
 	It("bootstraps from remote index when manifest is empty and classifies correctly", func() {
 		// Empty manifest — Bootstrap should seed it, preventing push of existing files.
 		m := manifest.New()

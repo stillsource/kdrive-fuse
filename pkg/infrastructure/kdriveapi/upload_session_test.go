@@ -66,7 +66,8 @@ var _ = Describe("FilesService.Upload — chunked session", func() {
 			mu.Lock()
 			defer mu.Unlock()
 			_ = json.Unmarshal(readBody(r), &finishBody)
-			writeJSON(w, http.StatusOK, `{"data":{"id":99,"name":"big.bin","size":10,"type":"file"}}`)
+			// Real shape, as parsed by desktop-kDrive's UploadJobReplyHandler.
+			writeJSON(w, http.StatusOK, `{"data":{"token":"SESS","result":true,"file":{"id":99,"name":"big.bin","size":10,"type":"file","last_modified_at":1700000000}}}`)
 		})
 
 		info, err := fx.Client.Files.Upload(context.Background(), service.UploadInput{
@@ -77,6 +78,7 @@ var _ = Describe("FilesService.Upload — chunked session", func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(info.ID).To(Equal(int64(99)))
+		Expect(info.LastModifiedAt).To(Equal(int64(1700000000)))
 
 		// start body (create mode)
 		Expect(startBody["file_name"]).To(Equal("big.bin"))
@@ -219,13 +221,14 @@ var _ = Describe("FilesService.Upload — chunked session", func() {
 			writeJSON(w, http.StatusOK, `{"data":{"id":50,"name":"x"}}`)
 		})
 
-		_, err := fx.Client.Files.Upload(context.Background(), service.UploadInput{
+		info, err := fx.Client.Files.Upload(context.Background(), service.UploadInput{
 			ExistingFileID: 321,
 			Body:           bytes.NewReader([]byte("0123456789")),
 			Size:           10,
 			Conflict:       "rename", // must be ignored
 		})
 		Expect(err).NotTo(HaveOccurred())
+		Expect(info.ID).To(Equal(int64(50))) // flat data shape still read
 		Expect(startBody).NotTo(HaveKey("conflict"))
 	})
 
@@ -246,15 +249,17 @@ var _ = Describe("FilesService.Upload — chunked session", func() {
 			writeJSON(w, http.StatusOK, `{}`)
 		})
 		fx.Mux.HandleFunc("/2/drive/1234/upload/session/SESS/finish", func(w http.ResponseWriter, r *http.Request) {
-			writeJSON(w, http.StatusOK, `{"data":{"id":50,"name":"x"}}`)
+			writeJSON(w, http.StatusOK, `{"data":{"token":"SESS","result":true,"file":{"id":321,"name":"x","last_modified_at":1700000001}}}`)
 		})
 
-		_, err := fx.Client.Files.Upload(context.Background(), service.UploadInput{
+		info, err := fx.Client.Files.Upload(context.Background(), service.UploadInput{
 			ExistingFileID: 321,
 			Body:           bytes.NewReader([]byte("0123456789")),
 			Size:           10,
 		})
 		Expect(err).NotTo(HaveOccurred())
+		Expect(info.ID).To(Equal(int64(321)))
+		Expect(info.LastModifiedAt).To(Equal(int64(1700000001)))
 		Expect(startBody["file_id"]).To(Equal("321"))
 		Expect(startBody).NotTo(HaveKey("file_name"))
 		Expect(startBody).NotTo(HaveKey("directory_id"))
@@ -534,6 +539,25 @@ var _ = Describe("FilesService.Upload — chunked session", func() {
 		})
 		fx.Mux.HandleFunc("/2/drive/1234/upload/session/SESS/finish", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, `{not json`)
+		})
+		_, err := fx.Client.Files.Upload(context.Background(), service.UploadInput{
+			ParentID: 7, Name: "x", Body: bytes.NewReader([]byte("0123456789")), Size: 10,
+		})
+		Expect(err).To(MatchError(domain.ErrServer))
+	})
+
+	It("errors when finish returns no file id", func() {
+		withSmallChunks(4, 8)
+		fx := newTestFixture()
+		DeferCleanup(fx.Server.Close)
+		fx.Mux.HandleFunc("/2/drive/1234/upload/session/start", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, `{"data":{"token":"SESS"}}`)
+		})
+		fx.Mux.HandleFunc("/2/drive/1234/upload/session/SESS/chunk", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, `{}`)
+		})
+		fx.Mux.HandleFunc("/2/drive/1234/upload/session/SESS/finish", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, `{"data":{"token":"SESS","result":true}}`)
 		})
 		_, err := fx.Client.Files.Upload(context.Background(), service.UploadInput{
 			ParentID: 7, Name: "x", Body: bytes.NewReader([]byte("0123456789")), Size: 10,
