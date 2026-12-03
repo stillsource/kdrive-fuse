@@ -259,15 +259,29 @@ func (s *FilesService) sessionFinish(ctx context.Context, token string, totalChu
 	if err != nil {
 		return domain.FileInfo{}, err
 	}
+	// The API nests the file under data.file. The flat data shape is kept as
+	// a fallback, like the official desktop-kDrive client does.
 	var out struct {
-		Data domain.FileInfo `json:"data"`
+		Data struct {
+			domain.FileInfo
+			File *domain.FileInfo `json:"file"`
+		} `json:"data"`
 	}
 	err = json.NewDecoder(resp.Body).Decode(&out)
 	drainAndClose(resp.Body)
 	if err != nil {
 		return domain.FileInfo{}, scerr.Wrap(domain.ErrServer, scerr.WithDetail("decode session finish"), scerr.CausedBy(err))
 	}
-	return out.Data, nil
+	info := out.Data.FileInfo
+	if out.Data.File != nil {
+		info = *out.Data.File
+	}
+	// A zero id would be stored in the sync manifest, and later edits of
+	// the file would never be pushed.
+	if info.ID == 0 {
+		return domain.FileInfo{}, scerr.Wrap(domain.ErrServer, scerr.WithDetail("session finish response has no file id"))
+	}
+	return info, nil
 }
 
 // sessionCancel best-effort deletes a session after an unrecoverable failure.
