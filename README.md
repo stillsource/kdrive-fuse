@@ -116,7 +116,7 @@ kdrive sync --verify
 | `--force` | Override the deletion guard (and, on pull, the local-drift guard) |
 | `--assume-new` | (push only) Skip the first-run bootstrap; treat every local file as new |
 | `--refresh` | (push only) Re-bootstrap the manifest from a fresh remote index |
-| `--verify` | After the run, report local vs remote presence + size differences |
+| `--verify` | After the run, report local vs remote presence + size differences (also runs with `--dry-run`) |
 | `--jobs N` | Concurrent transfers (default 8) |
 
 ### share
