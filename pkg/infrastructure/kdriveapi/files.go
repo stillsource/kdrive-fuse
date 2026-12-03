@@ -350,9 +350,9 @@ func (s *FilesService) Rename(ctx context.Context, fileID int64, newName string)
 }
 
 // SetModifiedAt updates a file's last-modified time (Unix seconds) without
-// re-uploading its content. POST /files/{id}/last-modified.
-// (Endpoint confirmed in Infomaniak's desktop-kDrive client; appended to the
-// existing drive base like rename/move.)
+// re-uploading its content. POST /3/drive/{drive}/files/{id}/last-modified:
+// the route only exists in API v3, v2 answers method_not_found. Source:
+// PostFileModificationDateJob in Infomaniak's desktop-kDrive client.
 func (s *FilesService) SetModifiedAt(ctx context.Context, fileID, modifiedAt int64) (domain.FileInfo, error) {
 	if err := domain.ValidateFileID(fileID); err != nil {
 		return domain.FileInfo{}, err
@@ -365,7 +365,7 @@ func (s *FilesService) SetModifiedAt(ctx context.Context, fileID, modifiedAt int
 	var resp struct {
 		Data domain.FileInfo `json:"data"`
 	}
-	if err := s.client.decodeJSON(ctx, http.MethodPost, endpoint, body, &resp); err != nil {
+	if err := s.client.decodeJSONV3(ctx, http.MethodPost, endpoint, body, &resp); err != nil {
 		return domain.FileInfo{}, err
 	}
 	return resp.Data, nil

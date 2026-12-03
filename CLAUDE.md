@@ -256,7 +256,7 @@ See `ROADMAP.md`. The completion program (data-safety hardening + the FUSE roadm
 
 Prometheus metrics shipped: set `KDRIVE_METRICS_ADDR` (e.g. `:9090`) to serve a stdlib zero-dep `/metrics` side-car on the daemon (off by default). The `metrics.Registry` (`pkg/infrastructure/metrics`) is wired through `di.Config.Metrics` (nil = off); the kDrive client and disk cache report to it via small self-defined interfaces, so the CLI and all existing tests are unaffected.
 
-`touch` now works: `Setattr` persists mtime via `FileNode.Setattr` → `SetMtime.Execute` → `FilesService.SetModifiedAt` → `POST /files/{id}/last-modified` with body `{"last_modified_at": <unix seconds>}`. On a `ReadOnly` mount, an mtime `Setattr` returns `EROFS`. The parent listing is invalidated on success so subsequent `ls` reflects the new time.
+`touch` now works: `Setattr` persists mtime via `FileNode.Setattr` → `SetMtime.Execute` → `FilesService.SetModifiedAt` → `POST /3/drive/{drive}/files/{id}/last-modified` (API v3 only, v2 answers `method_not_found`) with body `{"last_modified_at": <unix seconds>}`. On a `ReadOnly` mount, an mtime `Setattr` returns `EROFS`. The parent listing is invalidated on success so subsequent `ls` reflects the new time.
 
 ## Agent skills
 
