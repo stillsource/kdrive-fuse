@@ -58,6 +58,7 @@ func TwoWay(ctx context.Context, opts TwoWayOptions, files Remote, rootID int64,
 	if m.Len() == 0 {
 		seedSynced(m, idx, local)
 	}
+	healZeroRemoteIDs(m, idx)
 	plan := PlanTwoWay(local, idx, m)
 	if opts.NoDelete {
 		plan.Push = dropDeletes(plan.Push)

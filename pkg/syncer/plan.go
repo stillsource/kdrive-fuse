@@ -126,6 +126,43 @@ func DetectMoves(items []Item, m *manifest.Manifest) []Item {
 	return append(kept, moves...)
 }
 
+// hasZeroRemoteID reports whether an entry has no remote id. Some old
+// manifests have such entries for files above 16 MB (#47). Push can't stat,
+// overwrite or delete them.
+func hasZeroRemoteID(m *manifest.Manifest) bool {
+	found := false
+	m.Range(func(_ string, e manifest.Entry) {
+		if e.RemoteID == 0 {
+			found = true
+		}
+	})
+	return found
+}
+
+// healZeroRemoteIDs takes the remote id and mtime of entries with no remote
+// id from a fresh remote index. It keeps the size and local mtime, so a local
+// change made since the last sync is still pushed. An entry missing from the
+// index is dropped: the file is then planned as new, or forgotten if it is
+// gone locally too.
+func healZeroRemoteIDs(m *manifest.Manifest, idx map[string]remoteindex.Entry) {
+	var gone []string
+	m.Range(func(rel string, e manifest.Entry) {
+		if e.RemoteID != 0 {
+			return
+		}
+		r, ok := idx[rel]
+		if !ok {
+			gone = append(gone, rel)
+			return
+		}
+		e.RemoteID, e.RemoteMtime = r.ID, r.Mtime
+		m.Set(rel, e)
+	})
+	for _, rel := range gone {
+		m.Delete(rel)
+	}
+}
+
 // Bootstrap seeds an empty (or partial) manifest from a remote index so an
 // already-uploaded tree is not re-pushed wholesale on the first run. For each
 // local file present in the index it records a baseline entry: the remote id
