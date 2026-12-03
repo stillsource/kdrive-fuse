@@ -79,6 +79,15 @@ var _ = Describe("kdrive-fuse daemon", func() {
 		_, _, ok = srv.Lookup("docs/old.txt")
 		Expect(ok).To(BeFalse())
 
+		By("renaming onto an existing file, which replaces it")
+		Expect(os.WriteFile(at("archive/tmp.txt"), []byte("fresh"), 0o644)).To(Succeed())
+		Expect(os.Rename(at("archive/tmp.txt"), at("archive/renamed.txt"))).To(Succeed())
+		_, content, ok = srv.Lookup("archive/renamed.txt")
+		Expect(ok).To(BeTrue())
+		Expect(string(content)).To(Equal("fresh"))
+		_, _, ok = srv.Lookup("archive/tmp.txt")
+		Expect(ok).To(BeFalse())
+
 		By("setting the mtime")
 		when := time.Unix(1_600_000_000, 0)
 		Expect(os.Chtimes(at("new.txt"), when, when)).To(Succeed())
