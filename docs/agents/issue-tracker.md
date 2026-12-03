@@ -18,6 +18,15 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.
 
+## Talking to the reporter
+
+Someone took time to report the issue. Answer them as a person, not only with a `Closes #N`:
+
+- **When work starts**: thank them, quote one precise detail of the report to show it was read, and say it's being worked on.
+- **When the PR is open**: link it, say what changes for them and whether they have anything to do, and offer to ping them at release time. Then keep that promise.
+
+Match their tone: a careful, detailed report gets precise thanks, a short one gets a short answer. Show the draft to the maintainer before posting.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
