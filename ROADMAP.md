@@ -7,7 +7,7 @@ in **v0.3.0**; the FUSE daemon and its upload-reliability work shipped across th
 v0.1–v0.2 line.
 
 ### Rename / Move
-`NodeRenamer` on `DirNode`, backed by `POST /files/{id}/rename` + `POST /files/{id}/move/{destID}`. Cross-directory rename is decomposed into move-then-rename. Both parent caches invalidated.
+`NodeRenamer` on `DirNode`, backed by `POST /files/{id}/rename` + `POST /files/{id}/move/{destID}`. Cross-directory rename is decomposed into move-then-rename. Both parent caches invalidated. Like rename(2), an existing target is replaced: the API refuses a used name, so the target is soft-deleted first (still in the trash if the rename then fails). `RENAME_EXCHANGE` returns ENOTSUP.
 
 ### Streaming downloads via disk cache
 `Files.DownloadStream(ctx, fileID, off, length)` sets an HTTP `Range` header. `readHandle` opens from the disk cache (full download on first access, local file on subsequent accesses). Benchmark: 887 ms → 1 ms on a 641 KB PDF.

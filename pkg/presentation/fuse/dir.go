@@ -198,8 +198,10 @@ func (d *DirNode) removeChild(ctx context.Context, name string, wantDir bool) sy
 	return syscall.ENOENT
 }
 
-// Rename relocates and/or renames a child.
-func (d *DirNode) Rename(ctx context.Context, name string, newParent fs.InodeEmbedder, newName string, _ uint32) syscall.Errno {
+// Rename relocates and/or renames a child. Like rename(2), an existing target
+// is replaced. The API refuses a rename onto a used name, so the target is
+// soft-deleted first: if the rename then fails, it is still in the trash.
+func (d *DirNode) Rename(ctx context.Context, name string, newParent fs.InodeEmbedder, newName string, flags uint32) syscall.Errno {
 	if d.kdfs.ReadOnly {
 		return syscall.EROFS
 	}
@@ -222,9 +224,68 @@ func (d *DirNode) Rename(ctx context.Context, name string, newParent fs.InodeEmb
 	if !ok {
 		return syscall.EXDEV
 	}
+	if flags&fs.RENAME_EXCHANGE != 0 {
+		return syscall.ENOTSUP
+	}
+	noReplace := flags&renameNoReplace != 0
+	if errno := target.dropRenameTarget(ctx, src, d.folderID, newName, noReplace); errno != 0 {
+		return errno
+	}
 
 	if err := d.kdfs.RenameEntry.Execute(ctx, src.ID, d.folderID, target.folderID, name, newName); err != nil {
 		slog.Warn("rename failed", "file", src.ID, "dest", target.folderID, "newName", newName, "err", err)
+		return syscall.EIO
+	}
+	return 0
+}
+
+// renameNoReplace is RENAME_NOREPLACE from rename(2). go-fuse only exports
+// RENAME_EXCHANGE.
+const renameNoReplace = 0x1
+
+// dropRenameTarget makes room for src, coming from folder srcDir, under
+// newName in d, with the rules of rename(2): a file can't replace a directory
+// or the reverse, and a directory target must be empty. Nothing is deleted
+// when the rename is bound to fail.
+func (d *DirNode) dropRenameTarget(ctx context.Context, src domain.FileInfo, srcDir int64, newName string, noReplace bool) syscall.Errno {
+	files, err := d.list(ctx)
+	if err != nil {
+		return syscall.EIO
+	}
+	moving := srcDir != d.folderID
+	var dst domain.FileInfo
+	for _, f := range files {
+		switch {
+		case f.Name == newName:
+			dst = f
+		case moving && f.Name == src.Name:
+			// RenameEntry moves before it renames, and the API refuses
+			// the move onto a used name.
+			return syscall.EIO
+		}
+	}
+	switch {
+	case dst.ID == 0 || dst.ID == src.ID:
+		return 0
+	case noReplace:
+		// The kernel answers EEXIST itself unless its name cache is stale.
+		return syscall.EEXIST
+	case src.IsDir() && !dst.IsDir():
+		return syscall.ENOTDIR
+	case !src.IsDir() && dst.IsDir():
+		return syscall.EISDIR
+	}
+	if dst.IsDir() {
+		kids, err := d.kdfs.ListDir.Execute(ctx, dst.ID)
+		if err != nil {
+			return syscall.EIO
+		}
+		if len(kids) > 0 {
+			return syscall.ENOTEMPTY
+		}
+	}
+	if err := d.kdfs.DeleteEntry.Execute(ctx, dst.ID, d.folderID); err != nil {
+		slog.Warn("rename: delete target failed", "file", dst.ID, "err", err)
 		return syscall.EIO
 	}
 	return 0
