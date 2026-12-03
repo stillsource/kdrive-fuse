@@ -104,6 +104,27 @@ var _ = Describe("DiskCache", func() {
 		Expect(err).To(MatchError(domain.ErrNotFound))
 	})
 
+	It("restricts an existing cache dir to 0700 and cached files to 0600", func() {
+		Expect(os.Chmod(dir, 0o755)).To(Succeed())
+		// A stale temp file left world-readable by a crash.
+		Expect(os.WriteFile(filepath.Join(dir, "10_1700000000.tmp"), []byte("old"), 0o644)).To(Succeed())
+		fake.DownloadStreamResults = map[int64]servicefakes.DownloadStreamResult{
+			10: {Data: []byte("secret")},
+		}
+		dc, err := NewDiskCache(dir, 1024, fake, nil)
+		Expect(err).NotTo(HaveOccurred())
+		f, err := dc.Open(ctx, 10, 1700000000, 6)
+		Expect(err).NotTo(HaveOccurred())
+		defer f.Close()
+
+		st, err := os.Stat(dir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(st.Mode().Perm()).To(Equal(os.FileMode(0o700)))
+		st, err = f.Stat()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(st.Mode().Perm()).To(Equal(os.FileMode(0o600)))
+	})
+
 	It("rejects a non-writable dir on construction", func() {
 		bad := filepath.Join(dir, "nope", "\x00")
 		_, err := NewDiskCache(bad, 1024, fake, nil)
