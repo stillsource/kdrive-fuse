@@ -39,6 +39,18 @@ func NewDiskCache(dir string, maxBytes int64, files service.FileReader, obs cach
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("disk cache mkdir: %w", err)
 	}
+	// The cache holds plain file content. MkdirAll keeps the mode of an
+	// existing dir, so close it to other local users. Chmod only when
+	// needed: it fails on a private dir owned by someone else.
+	st, err := os.Stat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("disk cache stat: %w", err)
+	}
+	if st.Mode().Perm()&0o077 != 0 {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("disk cache chmod: %w", err)
+		}
+	}
 	return &DiskCache{dir: dir, maxB: maxBytes, files: files, obs: obs}, nil
 }
 
@@ -97,7 +109,8 @@ func (c *DiskCache) Open(ctx context.Context, fileID, mtime, size int64) (*os.Fi
 	}
 
 	tmp := p + ".tmp"
-	out, err := os.Create(tmp)
+	_ = os.Remove(tmp) // stale temp file from a crash: O_EXCL needs a fresh one
+	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("cache create: %w", err)
 	}

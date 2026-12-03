@@ -19,10 +19,15 @@ Wants=network-online.target
 Type=simple
 # %h expands to the user's home directory.
 EnvironmentFile=%h/.config/kdrive-fuse/env
+# Clear a mount left dead by a crash ("Transport endpoint is not connected"),
+# so Restart=on-failure can mount again.
+ExecStartPre=-/usr/bin/fusermount3 -uz %h/kDrive-vfs
 ExecStart=%h/bin/kdrive-fuse
-ExecStop=/usr/bin/fusermount -u %h/kDrive-vfs
+ExecStop=/usr/bin/fusermount3 -u %h/kDrive-vfs
 Restart=on-failure
 RestartSec=5
+# The disk cache holds plain file content: keep it private.
+UMask=0077
 
 [Install]
 WantedBy=default.target
