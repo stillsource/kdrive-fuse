@@ -15,6 +15,7 @@ import (
 
 	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
+	"golang.org/x/sys/unix"
 
 	"github.com/stillsource/kdrive-fuse/pkg/domain"
 	"github.com/stillsource/kdrive-fuse/pkg/infrastructure/contentcache"
@@ -198,6 +199,102 @@ var _ = Describe("DirNode via FUSE mount — mutating paths", func() {
 		Expect(fx.Fake.GetMoveCalls()).To(HaveLen(1))
 		Expect(fx.Fake.GetMoveCalls()[0].DestDirID).To(Equal(int64(20)))
 		Expect(fx.Fake.GetRenameCalls()).To(HaveLen(1))
+	})
+
+	Describe("Rename onto an existing name", func() {
+		// rename calls rename(2) directly: os.Rename refuses a directory
+		// target itself, with EEXIST, before the kernel is asked.
+		rename := func(from, to string) error {
+			return unix.Renameat(unix.AT_FDCWD, from, unix.AT_FDCWD, to)
+		}
+
+		// renameFake adds an empty and a non-empty folder to baseFake.
+		renameFake := func() *servicefakes.FilesFake {
+			fake := baseFake()
+			fake.ListResults[1] = servicefakes.ListResult{Files: append(fake.ListResults[1].Files,
+				domain.FileInfo{ID: 40, Name: "empty", Type: domain.FileTypeDir},
+				domain.FileInfo{ID: 50, Name: "full", Type: domain.FileTypeDir},
+			)}
+			fake.ListResults[40] = servicefakes.ListResult{}
+			fake.ListResults[50] = servicefakes.ListResult{Files: []domain.FileInfo{{ID: 51, Name: "x", Type: domain.FileTypeFile}}}
+			fake.DeleteResults = map[int64]error{}
+			fake.MoveResults = map[int64]error{}
+			fake.RenameResults = map[int64]servicefakes.RenameResult{}
+			return fake
+		}
+
+		It("replaces a target file: delete, then move and rename", func() {
+			fx := newMountFixture(renameFake())
+			Expect(rename(filepath.Join(fx.Dir, "hello.txt"), filepath.Join(fx.Dir, "sub", "nested.txt"))).To(Succeed())
+			Expect(fx.Fake.GetDeleteCalls()).To(Equal([]int64{30}))
+			Expect(fx.Fake.GetMoveCalls()).To(HaveLen(1))
+			Expect(fx.Fake.GetRenameCalls()).To(HaveLen(1))
+		})
+
+		It("replaces an empty target directory", func() {
+			fx := newMountFixture(renameFake())
+			Expect(rename(filepath.Join(fx.Dir, "sub"), filepath.Join(fx.Dir, "empty"))).To(Succeed())
+			Expect(fx.Fake.GetDeleteCalls()).To(Equal([]int64{40}))
+		})
+
+		It("refuses a non-empty target directory with ENOTEMPTY", func() {
+			fx := newMountFixture(renameFake())
+			err := rename(filepath.Join(fx.Dir, "sub"), filepath.Join(fx.Dir, "full"))
+			Expect(errors.Is(err, syscall.ENOTEMPTY)).To(BeTrue(), "%v", err)
+			Expect(fx.Fake.GetDeleteCalls()).To(BeEmpty())
+			Expect(fx.Fake.GetRenameCalls()).To(BeEmpty())
+		})
+
+		It("refuses a file onto a directory with EISDIR", func() {
+			fx := newMountFixture(renameFake())
+			err := rename(filepath.Join(fx.Dir, "hello.txt"), filepath.Join(fx.Dir, "empty"))
+			Expect(errors.Is(err, syscall.EISDIR)).To(BeTrue(), "%v", err)
+			Expect(fx.Fake.GetDeleteCalls()).To(BeEmpty())
+		})
+
+		It("refuses a directory onto a file with ENOTDIR", func() {
+			fx := newMountFixture(renameFake())
+			err := rename(filepath.Join(fx.Dir, "empty"), filepath.Join(fx.Dir, "hello.txt"))
+			Expect(errors.Is(err, syscall.ENOTDIR)).To(BeTrue(), "%v", err)
+			Expect(fx.Fake.GetDeleteCalls()).To(BeEmpty())
+		})
+
+		It("keeps the source when the target can't be deleted", func() {
+			fake := renameFake()
+			fake.DeleteResults[30] = errors.New("boom")
+			fx := newMountFixture(fake)
+			err := rename(filepath.Join(fx.Dir, "hello.txt"), filepath.Join(fx.Dir, "sub", "nested.txt"))
+			Expect(errors.Is(err, syscall.EIO)).To(BeTrue(), "%v", err)
+			Expect(fx.Fake.GetMoveCalls()).To(BeEmpty())
+			Expect(fx.Fake.GetRenameCalls()).To(BeEmpty())
+		})
+
+		It("refuses RENAME_NOREPLACE onto an existing name with EEXIST", func() {
+			fx := newMountFixture(renameFake())
+			err := unix.Renameat2(unix.AT_FDCWD, filepath.Join(fx.Dir, "hello.txt"), unix.AT_FDCWD, filepath.Join(fx.Dir, "sub", "nested.txt"), unix.RENAME_NOREPLACE)
+			Expect(errors.Is(err, syscall.EEXIST)).To(BeTrue(), "%v", err)
+			Expect(fx.Fake.GetDeleteCalls()).To(BeEmpty())
+		})
+
+		It("deletes nothing when the move would hit the source's own name", func() {
+			fake := renameFake()
+			fake.ListResults[20] = servicefakes.ListResult{Files: append(fake.ListResults[20].Files,
+				domain.FileInfo{ID: 31, Name: "hello.txt", Type: domain.FileTypeFile},
+			)}
+			fx := newMountFixture(fake)
+			err := rename(filepath.Join(fx.Dir, "hello.txt"), filepath.Join(fx.Dir, "sub", "nested.txt"))
+			Expect(errors.Is(err, syscall.EIO)).To(BeTrue(), "%v", err)
+			Expect(fx.Fake.GetDeleteCalls()).To(BeEmpty())
+			Expect(fx.Fake.GetMoveCalls()).To(BeEmpty())
+		})
+
+		It("refuses RENAME_EXCHANGE with ENOTSUP", func() {
+			fx := newMountFixture(renameFake())
+			err := unix.Renameat2(unix.AT_FDCWD, filepath.Join(fx.Dir, "hello.txt"), unix.AT_FDCWD, filepath.Join(fx.Dir, "sub", "nested.txt"), unix.RENAME_EXCHANGE)
+			Expect(errors.Is(err, syscall.ENOTSUP)).To(BeTrue(), "%v", err)
+			Expect(fx.Fake.GetDeleteCalls()).To(BeEmpty())
+			Expect(fx.Fake.GetRenameCalls()).To(BeEmpty())
+		})
 	})
 
 	It("Create uploads a new file via writeHandle", func() {
