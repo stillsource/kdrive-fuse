@@ -16,6 +16,7 @@ make build                    # ./bin/kdrive-fuse and ./bin/kdrive
 make test                     # unit + integration
 make test-race                # with the race detector
 make test-coverage            # HTML report + total %
+make test-e2e                 # both binaries against a fake kDrive API (needs FUSE)
 make lint                     # golangci-lint
 ```
 
@@ -65,7 +66,7 @@ messages, docs, and PR descriptions in **English**, and do **not** add a
 
 ## Pull requests
 
-1. `make test-race` green
+1. `make test-race` and `make test-e2e` green
 2. `make lint` green (0 issues)
 3. Coverage stays ≥ 90 % on `./pkg/...`
 4. Update `ROADMAP.md` (and `README.md` / `CLAUDE.md`) when scope or behavior

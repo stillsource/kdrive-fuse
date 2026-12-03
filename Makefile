@@ -1,10 +1,11 @@
-.PHONY: help test test-race test-coverage lint tidy build install clean
+.PHONY: help test test-race test-coverage test-e2e lint tidy build install clean
 
 help:
 	@echo "Targets:"
 	@echo "  test           - run unit + integration tests"
 	@echo "  test-race      - run with Go race detector"
 	@echo "  test-coverage  - produce coverage.html and print total %"
+	@echo "  test-e2e       - run both binaries against a fake kDrive API (needs FUSE)"
 	@echo "  lint           - run golangci-lint"
 	@echo "  tidy           - go mod tidy"
 	@echo "  build          - build the kdrive-fuse and kdrive binaries into ./bin"
@@ -16,6 +17,10 @@ test:
 
 test-race:
 	go test -race ./pkg/... ./cmd/...
+
+# Needs FUSE (/dev/fuse + fusermount3); the daemon specs skip without it.
+test-e2e:
+	go test -race -count=1 ./e2e/...
 
 test-coverage:
 	go test -race -coverprofile=coverage.out -covermode=atomic \
