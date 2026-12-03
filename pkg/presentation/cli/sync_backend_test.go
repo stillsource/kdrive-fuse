@@ -159,6 +159,25 @@ var _ = Describe("runSync with a fake backend", func() {
 		Expect(out.String()).To(ContainSubstring("verify: ok=1"))
 	})
 
+	DescribeTable("runs --verify with --dry-run and uploads nothing",
+		func(mode ...string) {
+			ff := &fakeSyncFiles{
+				listing: map[int64][]domain.FileInfo{
+					1: {{ID: 7, Name: "a.jpg", Type: domain.FileTypeFile, Size: 1, LastModifiedAt: 100}},
+				},
+			}
+			stub(ff, mpath)
+			args := append(mode, "--dry-run", "--verify", root, "Remote")
+			code := runSync(args, out, errb)
+			Expect(code).To(Equal(0))
+			Expect(out.String()).To(ContainSubstring("verify: ok=1"))
+			Expect(ff.uploads).To(Equal(0))
+		},
+		Entry("push"),
+		Entry("pull", "--pull"),
+		Entry("two-way", "--two-way"),
+	)
+
 	It("returns 1 when the backend fails", func() {
 		syncBackend = func(context.Context, string, string, io.Writer) (syncer.Remote, int64, string, error) {
 			return nil, 0, "", errors.New("no config")
