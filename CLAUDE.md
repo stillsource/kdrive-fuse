@@ -245,7 +245,9 @@ Ginkgo v2 + Gomega. Each package has its own `*_suite_test.go` entry point.
 - `pkg/infrastructure/{listingcache,contentcache}/*_test.go` — unit tests for `DirCache` and the LRU `DiskCache`.
 - `pkg/presentation/fuse/*_test.go` — unit tests for the pure handle helpers (writeHandle, readHandle) plus real FUSE mount integration tests that exercise `DirNode` / `FileNode` via syscalls on a temp mountpoint. See `node_test.go` `newMountFixture` — the fakes must be fully populated **before** calling `fs.Mount` (concurrent kernel goroutines make mid-test mutation race-prone).
 
-CI (`.github/workflows/ci.yml`) runs `go vet`, the race detector, coverage gate (≥ 90%), and `golangci-lint` on every push.
+- `e2e/*_test.go` — end-to-end: builds both binaries and runs them, through the full DI graph and HTTP client, against `e2e/fakekdrive`, an in-memory kDrive API that checks the wire contract (routes, xxh3 hashes, `Content-Length`, the `data.file` session finish reply). Daemon specs mount for real. A route the fake doesn't know fails the spec: add it to the fake when the client starts calling a new endpoint. Run with `make test-e2e`.
+
+CI (`.github/workflows/ci.yml`) runs `go vet`, the race detector, coverage gate (≥ 90%), the e2e suite, and `golangci-lint` on every push.
 
 ## Known gaps
 
