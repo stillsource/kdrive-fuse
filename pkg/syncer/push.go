@@ -46,8 +46,9 @@ type PushOptions struct {
 // at manifestPath as the baseline. On an empty manifest (and unless AssumeNew),
 // or whenever Refresh is set, it bootstraps from a fresh remote index so an
 // already-uploaded tree is not re-pushed wholesale and stale remote ids are
-// reconciled. In DryRun it prints the plan to out and changes nothing; otherwise
-// it executes the plan and saves the updated manifest.
+// reconciled. Entries with no remote id are healed from the same index (see
+// healZeroRemoteIDs). In DryRun it prints the plan to out and changes nothing;
+// otherwise it executes the plan and saves the updated manifest.
 func Push(ctx context.Context, opts PushOptions, files FilesPort, rootID int64, manifestPath string, out io.Writer) (Result, error) {
 	local, err := WalkLocal(opts.LocalRoot)
 	if err != nil {
@@ -57,12 +58,16 @@ func Push(ctx context.Context, opts PushOptions, files FilesPort, rootID int64, 
 	if err != nil {
 		return Result{}, err
 	}
-	if opts.Refresh || (m.Len() == 0 && !opts.AssumeNew) {
+	bootstrap := opts.Refresh || (m.Len() == 0 && !opts.AssumeNew)
+	if bootstrap || hasZeroRemoteID(m) {
 		idx, err := remoteindex.Build(ctx, files, rootID)
 		if err != nil {
 			return Result{}, fmt.Errorf("remote index: %w", err)
 		}
-		Bootstrap(m, idx, local)
+		if bootstrap {
+			Bootstrap(m, idx, local)
+		}
+		healZeroRemoteIDs(m, idx)
 	}
 	items := PlanPush(local, m)
 	if opts.DetectMoves && !opts.NoDelete {
