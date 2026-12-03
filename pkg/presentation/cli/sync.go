@@ -42,6 +42,7 @@ Flags:
   --refresh     (push only) re-bootstrap the manifest from a fresh remote index
   --detect-moves  treat a delete+add of a same-size, same-mtime file as a server-side move instead of a re-upload (heuristic; off by default)
   --verify      after the run, report local vs remote presence + size differences
+                (read-only, so it also runs with --dry-run)
   --jobs N      concurrent transfers (default 8)
   -h, --help    show this help
 `
@@ -140,9 +141,10 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 		if !opts.dryRun {
 			_, _ = fmt.Fprintf(stdout, "two-way: %d pushed, %d pulled, %d conflicts, %d failed\n",
 				res.Pushed, res.Pulled, res.Conflicts, res.Failed)
-			if opts.verify {
-				runVerify(ctx, local, files, rootID, stdout, stderr)
-			}
+		}
+		// Verify only reads, so it also runs with --dry-run.
+		if opts.verify {
+			runVerify(ctx, local, files, rootID, stdout, stderr)
 		}
 		if res.Failed > 0 {
 			return 1
@@ -166,9 +168,9 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 		if !opts.dryRun {
 			_, _ = fmt.Fprintf(stdout, "pulled: %d downloaded, %d deleted, %d failed\n",
 				res.Downloaded, res.Deleted, res.Failed)
-			if opts.verify {
-				runVerify(ctx, local, files, rootID, stdout, stderr)
-			}
+		}
+		if opts.verify {
+			runVerify(ctx, local, files, rootID, stdout, stderr)
 		}
 		if res.Failed > 0 {
 			return 1
@@ -194,9 +196,9 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 	if !opts.dryRun {
 		_, _ = fmt.Fprintf(stdout, "synced: %d uploaded, %d overwritten, %d moved, %d deleted, %d failed\n",
 			res.Uploaded, res.Overwritten, res.Moved, res.Deleted, res.Failed)
-		if opts.verify {
-			runVerify(ctx, local, files, rootID, stdout, stderr)
-		}
+	}
+	if opts.verify {
+		runVerify(ctx, local, files, rootID, stdout, stderr)
 	}
 	if res.Failed > 0 {
 		return 1
@@ -205,7 +207,8 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 }
 
 // runVerify reports presence + size differences between the local tree and the
-// remote after a sync. Verification failure is non-fatal — it is only logged.
+// remote, after a sync or, with --dry-run, instead of it. Verification failure
+// is non-fatal: it is only logged.
 func runVerify(ctx context.Context, local string, files syncer.Remote, rootID int64, stdout, stderr io.Writer) {
 	vr, err := syncer.Verify(ctx, local, files, rootID, stdout)
 	if err != nil {
