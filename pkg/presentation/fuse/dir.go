@@ -148,7 +148,7 @@ func (d *DirNode) Create(ctx context.Context, name string, _ uint32, _ uint32, o
 	node := &FileNode{kdfs: d.kdfs, info: domain.FileInfo{Name: name}}
 	child := d.NewInode(ctx, node, fs.StableAttr{Mode: syscall.S_IFREG, Ino: tmpIno})
 
-	wh, err := newWriteHandle(d.kdfs.SeedContent, d.kdfs.CommitWrite, d.folderID, 0, name, func(info domain.FileInfo) {
+	wh, err := newWriteHandle(d.kdfs.TempDir, d.kdfs.SeedContent, d.kdfs.CommitWrite, d.folderID, 0, name, func(info domain.FileInfo) {
 		// CommitWrite already invalidates the parent listing; only patch the node.
 		node.info = info
 	})

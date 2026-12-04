@@ -105,6 +105,21 @@ var _ = Describe("DI Container", func() {
 		Expect(again).To(BeIdenticalTo(kdfs))
 	})
 
+	It("KDriveFS puts write buffers in a private dir of the cache, emptied at start", func() {
+		cacheDir := GinkgoT().TempDir()
+		stale := filepath.Join(cacheDir, "uploads", "kdrive-upload-crashed")
+		Expect(os.MkdirAll(filepath.Dir(stale), 0o700)).To(Succeed())
+		Expect(os.WriteFile(stale, []byte("x"), 0o600)).To(Succeed())
+
+		kdfs, err := di.NewContainer(baseConfig(cacheDir)).KDriveFS()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(kdfs.TempDir).To(Equal(filepath.Join(cacheDir, "uploads")))
+		st, err := os.Stat(kdfs.TempDir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(st.Mode().Perm()).To(Equal(os.FileMode(0o700)))
+		Expect(stale).NotTo(BeAnExistingFile())
+	})
+
 	It("KDriveFS propagates a content-cache error", func() {
 		c := di.NewContainer(baseConfig(blockedCacheDir()))
 		_, err := c.KDriveFS()

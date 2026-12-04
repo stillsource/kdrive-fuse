@@ -35,7 +35,7 @@ var _ = Describe("writeHandle", func() {
 
 	// newWH builds a writeHandle over the wired use cases — keeps call sites terse.
 	newWH := func(parentID, existingFileID int64, name string, onUploaded func(domain.FileInfo)) *writeHandle {
-		wh, err := newWriteHandle(seed, comm, parentID, existingFileID, name, onUploaded)
+		wh, err := newWriteHandle("", seed, comm, parentID, existingFileID, name, onUploaded)
 		Expect(err).NotTo(HaveOccurred())
 		return wh
 	}

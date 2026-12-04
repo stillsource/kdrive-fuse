@@ -55,7 +55,7 @@ export KDRIVE_DRIVE_ID="1234567"
 export KDRIVE_MOUNT="$HOME/kDrive-vfs"
 # Optional:
 export KDRIVE_ROOT_FOLDER_ID="1"                 # default: drive root
-export KDRIVE_DISK_CACHE_DIR="$HOME/.cache/kdrive-fuse"  # forced to 0700, files 0600
+export KDRIVE_DISK_CACHE_DIR="$HOME/.cache/kdrive-fuse"  # forced to 0700, files 0600; also holds the buffers of open writes
 export KDRIVE_DISK_CACHE_MAX_GB="2"
 export KDRIVE_CACHE_TTL_SECONDS="30"
 export KDRIVE_READONLY="1"                       # mount read-only (reject all writes with EROFS)

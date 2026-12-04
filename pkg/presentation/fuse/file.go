@@ -146,7 +146,7 @@ func (f *FileNode) Open(_ context.Context, flags uint32) (fs.FileHandle, uint32,
 		return nil, 0, syscall.EIO
 	}
 
-	wh, err := newWriteHandle(f.kdfs.SeedContent, f.kdfs.CommitWrite, pDir.folderID, f.info.ID, f.info.Name, func(info domain.FileInfo) {
+	wh, err := newWriteHandle(f.kdfs.TempDir, f.kdfs.SeedContent, f.kdfs.CommitWrite, pDir.folderID, f.info.ID, f.info.Name, func(info domain.FileInfo) {
 		// CommitWrite already invalidates the parent listing; only patch the node.
 		f.info = info
 	})
@@ -292,8 +292,8 @@ var _ fs.FileWriter = (*writeHandle)(nil)
 var _ fs.FileFlusher = (*writeHandle)(nil)
 var _ fs.FileReleaser = (*writeHandle)(nil)
 
-func newWriteHandle(seed *usecase.SeedContent, commit *usecase.CommitWrite, parentID, existingFileID int64, name string, onUploaded func(domain.FileInfo)) (*writeHandle, error) {
-	tmp, err := os.CreateTemp("", "kdrive-upload-*")
+func newWriteHandle(tempDir string, seed *usecase.SeedContent, commit *usecase.CommitWrite, parentID, existingFileID int64, name string, onUploaded func(domain.FileInfo)) (*writeHandle, error) {
+	tmp, err := os.CreateTemp(tempDir, "kdrive-upload-*")
 	if err != nil {
 		return nil, err
 	}

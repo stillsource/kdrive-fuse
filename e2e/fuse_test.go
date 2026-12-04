@@ -38,7 +38,11 @@ var _ = Describe("kdrive-fuse daemon", func() {
 		for _, e := range entries {
 			info, err := e.Info()
 			Expect(err).NotTo(HaveOccurred())
-			Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o600)), e.Name())
+			want := os.FileMode(0o600)
+			if e.IsDir() { // the write buffers dir
+				want = 0o700
+			}
+			Expect(info.Mode().Perm()).To(Equal(want), e.Name())
 		}
 	})
 
