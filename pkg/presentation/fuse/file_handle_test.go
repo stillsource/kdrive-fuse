@@ -120,6 +120,21 @@ var _ = Describe("writeHandle", func() {
 		Expect(bodies).To(Equal([]string{"xBCDE"}))
 	})
 
+	It("an ftruncate that shrinks then grows does not bring the old tail back", func() {
+		fake.DownloadStreamResults = map[int64]servicefakes.DownloadStreamResult{
+			10: {Data: []byte("ABCDEFGHIJ")},
+		}
+		var bodies []string
+		fake.UploadStub = uploadRecorder(&bodies)
+		wh := newWH(1, 10, "f.txt", nil)
+
+		wh.truncateTo(3)
+		wh.truncateTo(8)
+		_, _ = wh.Write(ctx, []byte("x"), 0)
+		Expect(wh.Release(ctx)).To(BeZero())
+		Expect(bodies).To(Equal([]string{"xBC\x00\x00\x00\x00\x00"}))
+	})
+
 	It("a truncate then write uploads only the new bytes (no stale tail)", func() {
 		fake.DownloadStreamResults = map[int64]servicefakes.DownloadStreamResult{
 			10: {Data: []byte("ABCDEFGHIJ")},

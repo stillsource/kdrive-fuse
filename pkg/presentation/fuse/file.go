@@ -240,12 +240,13 @@ type writeHandle struct {
 	onUploaded     func(domain.FileInfo)
 	node           *FileNode // set by Open; lets a late Setattr truncate this handle
 	mu             sync.Mutex
-	uploaded       bool // the server holds the current buffer
-	wrote          bool // at least one Write happened
-	truncated      bool // a truncate was requested (suppresses the remote seed)
-	seeded         bool // remote content has been pulled into the working file
-	cutAt          int64
-	cutPending     bool  // an ftruncate to cutAt waits for the seed
+	uploaded       bool  // the server holds the current buffer
+	wrote          bool  // at least one Write happened
+	truncated      bool  // a truncate was requested (suppresses the remote seed)
+	seeded         bool  // remote content has been pulled into the working file
+	cutKeep        int64 // remote bytes an ftruncate keeps: the smallest size asked
+	cutSize        int64 // the last size asked
+	cutPending     bool  // an ftruncate waits for the seed
 	mtime          int64 // modification time for the next upload, 0 for now
 }
 
@@ -270,9 +271,13 @@ func (h *writeHandle) truncateTo(n int64) {
 		h.uploaded = false // an ftruncate after a Flush must be committed too
 	}
 	if n > 0 && !h.seeded && !h.truncated && h.existingFileID != 0 {
-		// The first n bytes of the remote file stay: cut them after the
-		// seed, which waits for the first write.
-		h.cutAt, h.cutPending = n, true
+		// The head of the remote file stays: cut it after the seed, which
+		// waits for the first write. A shrink then a grow keeps only the
+		// bytes the shrink left, and the grow adds zeros.
+		if !h.cutPending || n < h.cutKeep {
+			h.cutKeep = n
+		}
+		h.cutSize, h.cutPending = n, true
 		return
 	}
 	h.truncated = true
@@ -339,7 +344,7 @@ func (h *writeHandle) seedLocked(ctx context.Context) syscall.Errno {
 		return syscall.EIO
 	}
 	if h.cutPending {
-		if err := h.tmp.Truncate(h.cutAt); err != nil {
+		if h.tmp.Truncate(h.cutKeep) != nil || h.tmp.Truncate(h.cutSize) != nil {
 			return syscall.EIO
 		}
 		h.cutPending = false
