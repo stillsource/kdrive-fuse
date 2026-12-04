@@ -91,6 +91,8 @@ Mirrors a local directory tree and its kDrive copy. Both `LOCAL` and `REMOTE` ar
 
 By default the sync pushes (local → remote). Add `--pull` to mirror the other way. A pulled file keeps the remote modification time.
 
+Folders named `.dtrash` (the digiKam trash) or `à trier` are skipped on both sides, at any depth.
+
 ```bash
 # Push local → remote (default):
 kdrive sync

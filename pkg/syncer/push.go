@@ -60,7 +60,7 @@ func Push(ctx context.Context, opts PushOptions, files FilesPort, rootID int64, 
 	}
 	bootstrap := opts.Refresh || (m.Len() == 0 && !opts.AssumeNew)
 	if bootstrap || hasZeroRemoteID(m) {
-		idx, err := remoteindex.Build(ctx, files, rootID)
+		idx, err := buildIndex(ctx, files, rootID)
 		if err != nil {
 			return Result{}, fmt.Errorf("remote index: %w", err)
 		}

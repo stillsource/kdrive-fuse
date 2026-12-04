@@ -41,7 +41,7 @@ type PullOptions struct {
 // the baseline) is skipped with a warning unless Force. In DryRun it prints the plan
 // to out and changes nothing; otherwise it executes and saves the manifest.
 func Pull(ctx context.Context, opts PullOptions, files PullPort, rootID int64, manifestPath string, out io.Writer) (PullResult, error) {
-	idx, err := remoteindex.Build(ctx, files, rootID)
+	idx, err := buildIndex(ctx, files, rootID)
 	if err != nil {
 		return PullResult{}, fmt.Errorf("remote index: %w", err)
 	}

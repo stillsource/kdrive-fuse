@@ -27,7 +27,7 @@ func (r VerifyResult) Issues() int { return r.MissingRemote + r.MissingLocal + r
 // kDrive verifies each upload's xxh3 hash, so a file present on both sides at
 // the same size is content-correct.
 func Verify(ctx context.Context, localRoot string, lister remoteindex.Lister, rootID int64, out io.Writer) (VerifyResult, error) {
-	idx, err := remoteindex.Build(ctx, lister, rootID)
+	idx, err := buildIndex(ctx, lister, rootID)
 	if err != nil {
 		return VerifyResult{}, fmt.Errorf("remote index: %w", err)
 	}

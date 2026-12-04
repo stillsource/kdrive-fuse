@@ -63,6 +63,25 @@ var _ = Describe("Pull", func() {
 		Expect(err).NotTo(HaveOccurred())
 	})
 
+	It("skips the folders the local walk prunes, so a later push can't delete them", func() {
+		rem.folders[1] = append(rem.folders[1],
+			domain.FileInfo{ID: 20, Name: ".dtrash", Type: domain.FileTypeDir},
+			domain.FileInfo{ID: 30, Name: "à trier", Type: domain.FileTypeDir})
+		rem.folders[20] = []domain.FileInfo{{ID: 21, Name: "x.jpg", Type: domain.FileTypeFile, Size: 1, LastModifiedAt: 100}}
+		rem.folders[30] = []domain.FileInfo{{ID: 31, Name: "y.jpg", Type: domain.FileTypeFile, Size: 1, LastModifiedAt: 100}}
+		rem.content[21], rem.content[31] = []byte("x"), []byte("y")
+
+		res, err := syncer.Pull(context.Background(), opts(), rem, 1, mpath, &strings.Builder{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Downloaded).To(Equal(1))
+		Expect(filepath.Join(root, ".dtrash")).NotTo(BeAnExistingFile())
+		Expect(filepath.Join(root, "à trier")).NotTo(BeAnExistingFile())
+		m, err := os.ReadFile(mpath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(m)).NotTo(ContainSubstring("x.jpg"))
+		Expect(string(m)).NotTo(ContainSubstring("y.jpg"))
+	})
+
 	It("is a no-op on a second identical pull", func() {
 		_, err := syncer.Pull(context.Background(), opts(), rem, 1, mpath, &strings.Builder{})
 		Expect(err).NotTo(HaveOccurred())

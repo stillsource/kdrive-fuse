@@ -40,7 +40,7 @@ type TwoWayResult struct {
 //
 // Note: --assume-new, --refresh, and --detect-moves do not apply to two-way sync.
 func TwoWay(ctx context.Context, opts TwoWayOptions, files Remote, rootID int64, manifestPath string, out io.Writer) (TwoWayResult, error) {
-	idx, err := remoteindex.Build(ctx, files, rootID)
+	idx, err := buildIndex(ctx, files, rootID)
 	if err != nil {
 		return TwoWayResult{}, fmt.Errorf("remote index: %w", err)
 	}

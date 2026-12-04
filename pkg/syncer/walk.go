@@ -1,9 +1,12 @@
 package syncer
 
 import (
+	"context"
 	"io/fs"
 	"path/filepath"
 	"strings"
+
+	"github.com/stillsource/kdrive-fuse/pkg/infrastructure/remoteindex"
 )
 
 // prunedDirs are directory names skipped during a local walk: the digiKam trash
@@ -51,4 +54,24 @@ func WalkLocal(root string) ([]LocalFile, error) {
 		return nil, err
 	}
 	return files, nil
+}
+
+// buildIndex is remoteindex.Build without the files under prunedDirs. Both
+// sides must skip the same folders: a pulled file the local walk then ignores
+// would look deleted locally, and the next push would delete it on kDrive.
+func buildIndex(ctx context.Context, l remoteindex.Lister, rootID int64) (map[string]remoteindex.Entry, error) {
+	idx, err := remoteindex.Build(ctx, l, rootID)
+	if err != nil {
+		return nil, err
+	}
+	for rel := range idx {
+		dirs := strings.Split(rel, "/")
+		for _, d := range dirs[:len(dirs)-1] {
+			if prunedDirs[d] {
+				delete(idx, rel)
+				break
+			}
+		}
+	}
+	return idx, nil
 }

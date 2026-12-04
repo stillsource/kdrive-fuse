@@ -109,7 +109,7 @@ pkg/syncer/                     sync engine (push/pull orchestration)
 ├── run_pull.go                 RunPull — concurrent pull executor driver
 ├── executor.go                 PushExecutor — upload/overwrite/delete per item
 ├── guard.go                    GuardDeletes / GuardPullDeletes — refuse > 20% deletion without --force
-├── walk.go                     WalkLocal — recursive local tree walk → []LocalFile
+├── walk.go                     WalkLocal — recursive local tree walk → []LocalFile; buildIndex skips the same folders remotely
 └── verify.go                   Verify — post-sync presence + size comparison via a fresh remote index
 pkg/presentation/fuse/          FUSE presentation layer — kernel-driven node/handle state machines
 ├── doc.go                      package-level godoc
