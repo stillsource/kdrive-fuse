@@ -141,7 +141,7 @@ func (f *FileNode) Setattr(ctx context.Context, _ fs.FileHandle, in *fuse.SetAtt
 				"mtime", mt.Unix(),
 				"err", err,
 			)
-			return syscall.EIO
+			return toErrno(err)
 		}
 		f.mu.Lock()
 		f.info.LastModifiedAt = info.LastModifiedAt
@@ -227,7 +227,7 @@ func (h *readHandle) ensureOpen(ctx context.Context) syscall.Errno {
 	if err != nil {
 		slog.Warn("disk cache open", "id", h.info.ID, "err", err)
 		h.openErr = err
-		return syscall.EIO
+		return toErrno(err)
 	}
 	h.file = f
 	return 0
@@ -378,7 +378,7 @@ func (h *writeHandle) seedLocked(ctx context.Context) syscall.Errno {
 	rc, err := h.seed.Execute(ctx, h.existingFileID)
 	if err != nil {
 		slog.Error("seed download", "id", h.existingFileID, "err", err)
-		return syscall.EIO
+		return toErrno(err)
 	}
 	defer rc.Close() //nolint:errcheck // cleanup only
 	if _, err := io.Copy(h.tmp, rc); err != nil {
@@ -444,7 +444,7 @@ func (h *writeHandle) commitLocked(ctx context.Context) syscall.Errno {
 			"size", stat.Size(),
 			"err", err,
 		)
-		return syscall.EIO
+		return toErrno(err)
 	}
 	h.uploaded = true
 	// A later commit edits the file just created instead of adding "name (1)".

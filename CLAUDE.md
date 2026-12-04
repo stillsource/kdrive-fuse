@@ -119,6 +119,7 @@ pkg/presentation/fuse/          FUSE presentation layer — kernel-driven node/h
 ├── file.go                     FileNode + readHandle (disk-cached) + writeHandle (tempfile + commit-on-close)
 │                               FileNode also implements fs.NodeGetxattrer + fs.NodeListxattrer, exposing
 │                               user.kdrive.{id,created_at,mime_type} as read-only extended attributes.
+├── errno.go                    toErrno — maps the domain sentinels to errnos (ENOENT, EEXIST, EACCES...), EIO otherwise
 └── xattr.go                    Pure helpers: kdriveXattrs / getXattrValue / listXattrNames
 pkg/presentation/cli/           CLI presentation layer — subcommand dispatcher + sync + share commands
 ├── root.go                     Run(args, version, stdout, stderr) — dispatches --help/--version/sync/share

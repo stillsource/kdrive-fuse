@@ -196,6 +196,16 @@ var _ = Describe("DirNode via FUSE mount — mutating paths", func() {
 		Expect(fx.Fake.GetMkdirCalls()).To(HaveLen(1))
 	})
 
+	It("Mkdir on a name the remote already holds fails with EEXIST, not EIO", func() {
+		fake := baseFake()
+		fake.MkdirResults = map[string]servicefakes.MkdirResult{
+			"1/taken": {Err: domain.ErrConflict},
+		}
+		fx := newMountFixture(fake)
+		err := os.Mkdir(filepath.Join(fx.Dir, "taken"), 0o755)
+		Expect(errors.Is(err, syscall.EEXIST)).To(BeTrue(), "got %v", err)
+	})
+
 	It("Unlink deletes a file", func() {
 		fake := baseFake()
 		fake.DeleteResults = map[int64]error{10: nil}
