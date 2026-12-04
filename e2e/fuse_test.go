@@ -46,6 +46,23 @@ var _ = Describe("kdrive-fuse daemon", func() {
 		}
 	})
 
+	It("frees the mount point on SIGTERM even when the mount is busy", func() {
+		srv := newServer()
+		srv.Seed("docs/a.txt", []byte("a"))
+		home := GinkgoT().TempDir()
+		cache := filepath.Join(home, "cache-dir")
+		Expect(os.Mkdir(cache, 0o700)).To(Succeed())
+		d := mount(srv, home, cache)
+
+		busy, err := os.Open(filepath.Join(d.mnt, "docs")) // like a shell sitting in the mount
+		Expect(err).NotTo(HaveOccurred())
+		defer busy.Close() //nolint:errcheck // test cleanup
+		Expect(d.proc.Signal(syscall.SIGTERM)).To(Succeed())
+
+		Eventually(d.alive, 10*time.Second, 50*time.Millisecond).Should(BeFalse())
+		Expect(mounted(d.mnt)).To(BeFalse(), "no dead mount left behind")
+	})
+
 	It("writes, edits, renames, moves and deletes through the mount", func() {
 		srv := newServer()
 		srv.Seed("docs/old.txt", []byte("old"))

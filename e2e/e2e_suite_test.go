@@ -114,6 +114,7 @@ func kdrive(srv api, home string, args ...string) (string, string, int) {
 // daemon is a running kdrive-fuse process with its mount point.
 type daemon struct {
 	mnt  string
+	proc *os.Process
 	done chan struct{} // closed when the process exits
 }
 
@@ -131,6 +132,7 @@ func mount(srv api, home, cacheDir string) *daemon {
 	cmd.Dir = home
 	cmd.Stdout, cmd.Stderr = GinkgoWriter, GinkgoWriter
 	Expect(cmd.Start()).To(Succeed())
+	d.proc = cmd.Process
 	go func() { _ = cmd.Wait(); close(d.done) }()
 	DeferCleanup(func() {
 		_ = exec.Command("fusermount3", "-u", d.mnt).Run()

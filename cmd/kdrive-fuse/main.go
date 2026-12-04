@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -99,7 +101,16 @@ func main() {
 	go func() {
 		<-sig
 		log.Info("unmounting...")
-		_ = server.Unmount()
+		if err := server.Unmount(); err != nil {
+			// Busy (a shell sits in the mount, a file is open). Exiting
+			// without unmounting would leave a dead mount point, so detach it
+			// lazily: the open files fail, the path is free again.
+			log.Warn("unmount failed, detaching lazily", "err", err)
+			if out, err := exec.Command("fusermount3", "-uz", mnt.Mount).CombinedOutput(); err != nil {
+				log.Error("lazy unmount failed", "err", err, "out", strings.TrimSpace(string(out)))
+			}
+			os.Exit(1)
+		}
 	}()
 
 	server.Wait()
