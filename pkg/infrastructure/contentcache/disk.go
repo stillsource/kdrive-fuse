@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -51,8 +52,17 @@ func NewDiskCache(dir string, maxBytes int64, files service.FileReader, obs cach
 			return nil, fmt.Errorf("disk cache chmod: %w", err)
 		}
 	}
+	// Partial downloads of a crashed daemon are never evicted: drop them.
+	// shortcut: assumes one daemon per cache dir.
+	stale, _ := filepath.Glob(filepath.Join(dir, "*"+tmpSuffix))
+	for _, p := range stale {
+		_ = os.Remove(p)
+	}
 	return &DiskCache{dir: dir, maxB: maxBytes, files: files, obs: obs}, nil
 }
+
+// tmpSuffix marks a download in progress.
+const tmpSuffix = ".tmp"
 
 func (c *DiskCache) path(fileID, mtime int64) string {
 	return filepath.Join(c.dir, fmt.Sprintf("%d_%d", fileID, mtime))
@@ -108,7 +118,7 @@ func (c *DiskCache) Open(ctx context.Context, fileID, mtime, size int64) (*os.Fi
 		c.obs.CacheMiss()
 	}
 
-	tmp := p + ".tmp"
+	tmp := p + tmpSuffix
 	_ = os.Remove(tmp) // stale temp file from a crash: O_EXCL needs a fresh one
 	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -161,6 +171,9 @@ func (c *DiskCache) evictIfNeeded(need int64) error {
 			continue
 		}
 		total += info.Size()
+		if strings.HasSuffix(e.Name(), tmpSuffix) {
+			continue // a download in progress: counted, never evicted
+		}
 		items = append(items, fi{
 			path:  filepath.Join(c.dir, e.Name()),
 			size:  info.Size(),

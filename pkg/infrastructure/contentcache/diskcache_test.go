@@ -95,6 +95,40 @@ var _ = Describe("DiskCache", func() {
 		Expect(len(entries)).To(BeNumerically("<=", 1))
 	})
 
+	It("does not evict the partial file of a download in progress", func() {
+		started, release := make(chan struct{}), make(chan struct{})
+		fake.DownloadStreamStub = func(_ context.Context, id, _, _ int64) (io.ReadCloser, error) {
+			if id == 1 {
+				close(started)
+				<-release
+			}
+			return io.NopCloser(bytes.NewReader([]byte("abcde"))), nil
+		}
+		dc, _ := NewDiskCache(dir, 8, fake, nil)
+		done := make(chan error, 1)
+		go func() {
+			f, err := dc.Open(ctx, 1, 1, 5)
+			if err == nil {
+				_ = f.Close()
+			}
+			done <- err
+		}()
+		<-started
+		f, err := dc.Open(ctx, 2, 1, 9) // over budget: evicts
+		Expect(err).NotTo(HaveOccurred())
+		_ = f.Close()
+		close(release)
+		Expect(<-done).To(Succeed())
+	})
+
+	It("drops the partial downloads a crash left", func() {
+		stale := filepath.Join(dir, "9_9.tmp")
+		Expect(os.WriteFile(stale, []byte("x"), 0o600)).To(Succeed())
+		_, err := NewDiskCache(dir, 8, fake, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stale).NotTo(BeAnExistingFile())
+	})
+
 	It("propagates download error", func() {
 		fake.DownloadStreamResults = map[int64]servicefakes.DownloadStreamResult{
 			1: {Err: domain.ErrNotFound},
