@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,10 +37,9 @@ type Config struct {
 }
 
 // Load reads the shared KDRIVE_* environment into a Config. Before reading, it
-// auto-loads a .env file (the working-directory ".env", or the path in
+// auto-loads an env file (~/.config/kdrive-fuse/env, or the path in
 // KDRIVE_ENV_FILE) if present; real environment variables always take
-// precedence over the file. A real .env (secrets) must never be committed —
-// see .env.example and .gitignore.
+// precedence over the file.
 func Load(ctx context.Context) (*Config, error) {
 	fileVars, err := dotEnvVars()
 	if err != nil {
@@ -53,7 +54,33 @@ func load(ctx context.Context, l envconfig.Lookuper) (*Config, error) {
 	if err := envconfig.ProcessWith(ctx, &envconfig.Config{Target: &c, Lookuper: l}); err != nil {
 		return nil, fmt.Errorf("appconfig: %w", err)
 	}
+	if strings.TrimSpace(c.APIToken) == "" {
+		return nil, fmt.Errorf("appconfig: KDRIVE_API_TOKEN is empty")
+	}
+	for name, u := range map[string]string{"KDRIVE_BASE_URL": c.BaseURL, "KDRIVE_UPLOAD_BASE_URL": c.UploadBaseURL} {
+		if err := checkBaseURL(u); err != nil {
+			return nil, fmt.Errorf("appconfig: %s: %w", name, err)
+		}
+	}
 	return &c, nil
+}
+
+// checkBaseURL refuses a base URL that would send the token in clear text:
+// plain http is only allowed to a loopback host (a local test server).
+func checkBaseURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		if ip := net.ParseIP(u.Hostname()); u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback()) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%q: must be https (plain http only to a loopback host)", raw)
 }
 
 // CacheDir returns the configured disk-cache directory, or the default

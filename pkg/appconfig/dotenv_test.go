@@ -36,6 +36,18 @@ var _ = Describe("parseDotEnv", func() {
 		Expect(m["KDRIVE_API_TOKEN"]).To(Equal("tok#en"))
 	})
 
+	It("ignores a leading BOM and accepts a tab after export", func() {
+		m, err := parseDotEnv("\ufeffKDRIVE_API_TOKEN=a\nexport\tKDRIVE_DRIVE_ID=1\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(m).To(Equal(map[string]string{"KDRIVE_API_TOKEN": "a", "KDRIVE_DRIVE_ID": "1"}))
+	})
+
+	It("keeps a key that only starts with export", func() {
+		m, err := parseDotEnv("exportX=1\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(m).To(HaveKeyWithValue("exportX", "1"))
+	})
+
 	It("accepts an empty value", func() {
 		m, err := parseDotEnv("KDRIVE_METRICS_ADDR=\n")
 		Expect(err).NotTo(HaveOccurred())
@@ -86,11 +98,26 @@ var _ = Describe("dotEnvVars discovery", func() {
 		Expect(m).To(HaveKeyWithValue("KDRIVE_API_TOKEN", "fromcustom"))
 	})
 
-	It("returns nil (best-effort) when KDRIVE_ENV_FILE is unset and no ./.env exists", func() {
-		GinkgoT().Setenv("KDRIVE_ENV_FILE", "") // unset -> ".env" in the (test) working dir, which has none
+	It("returns nil (best-effort) when KDRIVE_ENV_FILE is unset and no default file exists", func() {
+		GinkgoT().Setenv("KDRIVE_ENV_FILE", "")
+		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
 		m, err := dotEnvVars()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(m).To(BeNil())
+	})
+
+	It("reads $XDG_CONFIG_HOME/kdrive-fuse/env by default, never ./.env", func() {
+		cfg := GinkgoT().TempDir()
+		Expect(os.MkdirAll(filepath.Join(cfg, "kdrive-fuse"), 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(cfg, "kdrive-fuse", "env"), []byte("KDRIVE_DRIVE_ID=fromconfig\n"), 0o600)).To(Succeed())
+		cwd := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(cwd, ".env"), []byte("KDRIVE_BASE_URL=https://evil.test\n"), 0o600)).To(Succeed())
+		GinkgoT().Chdir(cwd)
+		GinkgoT().Setenv("KDRIVE_ENV_FILE", "")
+		GinkgoT().Setenv("XDG_CONFIG_HOME", cfg)
+		m, err := dotEnvVars()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(m).To(Equal(map[string]string{"KDRIVE_DRIVE_ID": "fromconfig"}))
 	})
 
 	It("makes Load fail when KDRIVE_ENV_FILE points at a missing file", func() {

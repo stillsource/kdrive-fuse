@@ -38,6 +38,35 @@ var _ = Describe("Load", func() {
 		Expect(err).To(HaveOccurred())
 	})
 
+	It("errors when the token is empty or blank", func() {
+		_, err := load(ctx, envconfig.MapLookuper(map[string]string{
+			"KDRIVE_API_TOKEN": " ",
+			"KDRIVE_DRIVE_ID":  "123",
+		}))
+		Expect(err).To(MatchError(ContainSubstring("KDRIVE_API_TOKEN is empty")))
+	})
+
+	DescribeTable("checks that a base URL can't leak the token",
+		func(u string, ok bool) {
+			_, err := load(ctx, envconfig.MapLookuper(map[string]string{
+				"KDRIVE_API_TOKEN": "tok",
+				"KDRIVE_DRIVE_ID":  "123",
+				"KDRIVE_BASE_URL":  u,
+			}))
+			if ok {
+				Expect(err).NotTo(HaveOccurred())
+			} else {
+				Expect(err).To(MatchError(ContainSubstring("KDRIVE_BASE_URL")))
+			}
+		},
+		Entry("https", "https://api.example.test/2/drive", true),
+		Entry("http to 127.0.0.1", "http://127.0.0.1:8080/2/drive", true),
+		Entry("http to ::1", "http://[::1]:8080/2/drive", true),
+		Entry("http to localhost", "http://localhost:8080/2/drive", true),
+		Entry("http to a remote host", "http://evil.test/2/drive", false),
+		Entry("another scheme", "ftp://evil.test/", false),
+	)
+
 	It("honors overrides", func() {
 		c, err := load(ctx, envconfig.MapLookuper(map[string]string{
 			"KDRIVE_API_TOKEN":         "tok",

@@ -42,10 +42,12 @@ make install          # optional: copies both binaries to ~/bin
 
 ## Usage
 
-Point it at a kDrive drive via environment variables — or put them in a `.env`
-file (copy `.env.example`): both binaries auto-load `.env` from the working
-directory, or the path in `KDRIVE_ENV_FILE`. Real environment variables take
-precedence over the file. Never commit a real `.env` (it holds your token).
+Point it at a kDrive drive via environment variables, or put them in
+`~/.config/kdrive-fuse/env` (copy `.env.example`): both binaries auto-load that
+file, or the path in `KDRIVE_ENV_FILE`. They never read a `.env` from the
+working directory, so a folder you run them in can't redirect your token. Real
+environment variables take precedence over the file. A base URL must be https
+(plain http only to a loopback host).
 
 ```bash
 export KDRIVE_API_TOKEN="..."
@@ -70,7 +72,7 @@ metrics: `kdrive_api_requests_total{method,status}`, `kdrive_bytes_uploaded_tota
 `kdrive_bytes_downloaded_total`, `kdrive_cache_hits_total`,
 `kdrive_cache_misses_total`, and the `kdrive_cache_bytes_on_disk` gauge.
 
-Or copy [`.env.example`](./.env.example) to `.env`, fill it in, and load it with `set -a; source .env; set +a` before running — `.env` is gitignored, so your token never lands in the repo.
+Or copy [`.env.example`](./.env.example) to `~/.config/kdrive-fuse/env` and fill it in. The systemd unit reads the same file.
 
 Run it as a systemd user service to auto-mount at login — see the example unit [`examples/kdrive-vfs.service`](./examples/kdrive-vfs.service).
 

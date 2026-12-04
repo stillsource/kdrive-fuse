@@ -6,24 +6,41 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/sethvargo/go-envconfig"
 )
 
 // dotEnvFileVar names the environment variable that overrides which file the
-// auto-loader reads (default: ".env" in the working directory).
+// auto-loader reads (default: defaultEnvFile).
 const dotEnvFileVar = "KDRIVE_ENV_FILE"
 
-// dotEnvVars discovers and parses the optional .env file. It reads the path in
-// KDRIVE_ENV_FILE when set (a missing file there is an error — the user asked
-// for it explicitly), otherwise ".env" in the working directory (a missing one
-// is fine, auto-load is best-effort). Returns nil when there is nothing to load.
+// defaultEnvFile is the file the auto-loader reads when KDRIVE_ENV_FILE is
+// unset: $XDG_CONFIG_HOME/kdrive-fuse/env, the file the systemd unit uses. Not
+// "./.env": running kdrive in a folder with a planted .env would send the
+// token, or the local files, wherever that file says.
+func defaultEnvFile() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "kdrive-fuse", "env")
+}
+
+// dotEnvVars discovers and parses the optional env file. It reads the path in
+// KDRIVE_ENV_FILE when set (a missing file there is an error: the user asked
+// for it explicitly), otherwise defaultEnvFile (a missing one is fine,
+// auto-load is best-effort). Returns nil when there is nothing to load.
 func dotEnvVars() (map[string]string, error) {
 	if p := os.Getenv(dotEnvFileVar); p != "" {
 		return readEnvFile(p, true)
 	}
-	return readEnvFile(".env", false)
+	p := defaultEnvFile()
+	if p == "" {
+		return nil, nil
+	}
+	return readEnvFile(p, false)
 }
 
 // readEnvFile parses the env file at path. When explicit is false and the file
@@ -47,6 +64,7 @@ func readEnvFile(path string, explicit bool) (map[string]string, error) {
 // without '=' or with an empty key is an error so a typo fails loudly.
 func parseDotEnv(content string) (map[string]string, error) {
 	m := make(map[string]string)
+	content = strings.TrimPrefix(content, "\ufeff") // a BOM would glue to the first key
 	sc := bufio.NewScanner(strings.NewReader(content))
 	for line := 0; sc.Scan(); {
 		line++
@@ -54,7 +72,9 @@ func parseDotEnv(content string) (map[string]string, error) {
 		if text == "" || strings.HasPrefix(text, "#") {
 			continue
 		}
-		text = strings.TrimPrefix(text, "export ")
+		if rest, ok := strings.CutPrefix(text, "export"); ok && rest != "" && (rest[0] == ' ' || rest[0] == '\t') {
+			text = strings.TrimSpace(rest)
+		}
 		rawKey, rawVal, ok := strings.Cut(text, "=")
 		if !ok {
 			return nil, fmt.Errorf("line %d: expected KEY=VALUE, got %q", line, text)
