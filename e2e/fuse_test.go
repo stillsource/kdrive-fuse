@@ -5,6 +5,7 @@ package e2e_test
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -61,6 +62,22 @@ var _ = Describe("kdrive-fuse daemon", func() {
 		Expect(ok).To(BeTrue())
 		Expect(content).To(Equal(big))
 		bigID := info.ID
+
+		By("writing after a flush, like a shell redirect whose child exits")
+		f, err := os.Create(at("log.txt"))
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.WriteString("one\n")
+		Expect(err).NotTo(HaveOccurred())
+		dup, err := syscall.Dup(int(f.Fd()))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(syscall.Close(dup)).To(Succeed()) // closing a copy of the fd sends FLUSH
+		_, err = f.WriteString("two\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.Close()).To(Succeed())
+		_, content, _ = srv.Lookup("log.txt")
+		Expect(string(content)).To(Equal("one\ntwo\n"))
+		_, _, ok = srv.Lookup("log (1).txt")
+		Expect(ok).To(BeFalse(), "the second commit edits the file")
 
 		By("editing the large file in place")
 		big2 := randomBytes(bigSize, 3)

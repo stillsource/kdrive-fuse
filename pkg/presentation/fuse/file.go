@@ -228,7 +228,7 @@ func (h *readHandle) Release(_ context.Context) syscall.Errno {
 var errNoCache = errors.New("disk cache not configured")
 
 // writeHandle buffers writes to a working tempfile and commits them to the
-// server once (on Flush after the first write, with Release as a safety net).
+// server on a Flush that follows a write, with Release as a safety net.
 // existingFileID > 0 enters edit mode (replace remote content); 0 creates a new file.
 type writeHandle struct {
 	seed           *usecase.SeedContent
@@ -240,7 +240,7 @@ type writeHandle struct {
 	onUploaded     func(domain.FileInfo)
 	node           *FileNode // set by Open; lets a late Setattr truncate this handle
 	mu             sync.Mutex
-	uploaded       bool  // content already committed to the server
+	uploaded       bool  // the server holds the current buffer
 	wrote          bool  // at least one Write happened
 	truncated      bool  // a truncate was requested (suppresses the remote seed)
 	seeded         bool  // remote content has been pulled into the working file
@@ -305,6 +305,7 @@ func (h *writeHandle) Write(ctx context.Context, data []byte, off int64) (uint32
 	}
 	h.wrote = true
 	h.mtime = 0 // a write makes the file modified now
+	h.uploaded = false // a write after a Flush must be committed again
 	return uint32(n), 0
 }
 
@@ -377,6 +378,10 @@ func (h *writeHandle) commitLocked(ctx context.Context) syscall.Errno {
 		return syscall.EIO
 	}
 	h.uploaded = true
+	// A later commit edits the file just created instead of adding "name (1)".
+	// The buffer already holds the whole content, so it needs no seed.
+	h.existingFileID = info.ID
+	h.seeded = true
 	if h.onUploaded != nil {
 		h.onUploaded(info)
 	}

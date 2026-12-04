@@ -75,6 +75,25 @@ var _ = Describe("writeHandle", func() {
 		Expect(bodies).To(Equal([]string{"late"})) // Release is the safety net
 	})
 
+	It("commits writes that follow a Flush, as an edit of the file just created", func() {
+		// `{ date; date; } > f` or `make > log`: each child that exits sends a
+		// FLUSH, and the parent keeps writing after it.
+		var bodies []string
+		fake.UploadStub = uploadRecorder(&bodies)
+		wh := newWH(1, 0, "log", nil)
+
+		_, _ = wh.Write(ctx, []byte("one\n"), 0)
+		Expect(wh.Flush(ctx)).To(BeZero())
+		_, _ = wh.Write(ctx, []byte("two\n"), 4)
+		Expect(wh.Flush(ctx)).To(BeZero())
+		Expect(wh.Release(ctx)).To(BeZero())
+
+		Expect(bodies).To(Equal([]string{"one\n", "one\ntwo\n"}))
+		Expect(fake.UploadCalls).To(HaveLen(2))
+		Expect(fake.UploadCalls[1].ExistingFileID).To(Equal(int64(99)), `an edit, not a "log (1)" duplicate`)
+		Expect(fake.DownloadStreamCalls).To(BeEmpty(), "the buffer already holds the content")
+	})
+
 	It("a truncate then write uploads only the new bytes (no stale tail)", func() {
 		fake.DownloadStreamResults = map[int64]servicefakes.DownloadStreamResult{
 			10: {Data: []byte("ABCDEFGHIJ")},
