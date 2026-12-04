@@ -28,7 +28,7 @@ var _ = Describe("ShareFile", func() {
 	})
 
 	It("returns the share info from Publish on success", func() {
-		want := domain.ShareInfo{ID: 7, ShareURL: "https://kdrive.example/s/abc"}
+		want := domain.ShareInfo{ShareURL: "https://kdrive.example/s/abc"}
 		sharer.PublishResults[fileID] = servicefakes.PublishResult{Info: want}
 
 		got, err := uc.Execute(context.Background(), fileID)

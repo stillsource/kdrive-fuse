@@ -22,15 +22,15 @@ var _ = Describe("SharesService.Publish", func() {
 		DeferCleanup(fx.Server.Close)
 	})
 
-	It("returns existing share when one already exists", func() {
+	It("returns the existing link without creating one", func() {
 		var postCalled atomic.Bool
-		fx.Mux.HandleFunc("/2/drive/1234/files/5/shares", func(w http.ResponseWriter, r *http.Request) {
+		fx.Mux.HandleFunc("/2/drive/1234/files/5/link", func(w http.ResponseWriter, r *http.Request) {
 			switch r.Method {
 			case "GET":
-				writeJSON(w, 200, `{"data":[{"id":1,"share_url":"https://kdrive.io/s/abc"}]}`)
+				writeJSON(w, 200, `{"result":"success","data":{"url":"https://kdrive.io/s/abc","right":"public"}}`)
 			case "POST":
 				postCalled.Store(true)
-				writeJSON(w, 200, `{"data":{"share_url":"https://kdrive.io/s/new"}}`)
+				writeJSON(w, 200, `{"result":"success","data":{"url":"https://kdrive.io/s/new"}}`)
 			}
 		})
 		info, err := fx.Client.Shares.Publish(ctx, 5)
@@ -39,43 +39,61 @@ var _ = Describe("SharesService.Publish", func() {
 		Expect(postCalled.Load()).To(BeFalse())
 	})
 
-	It("creates a new share when none exists", func() {
-		var postCalled atomic.Bool
-		fx.Mux.HandleFunc("/2/drive/1234/files/5/shares", func(w http.ResponseWriter, r *http.Request) {
+	It("creates a public link when GET answers 404", func() {
+		var postQuery string
+		fx.Mux.HandleFunc("/2/drive/1234/files/5/link", func(w http.ResponseWriter, r *http.Request) {
 			switch r.Method {
 			case "GET":
-				writeJSON(w, 200, `{"data":[]}`)
+				writeJSON(w, 404, `{"result":"error","error":{"code":"object_not_found"}}`)
 			case "POST":
-				postCalled.Store(true)
-				writeJSON(w, 200, `{"data":{"share_url":"https://kdrive.io/s/fresh"}}`)
+				postQuery = r.URL.RawQuery
+				writeJSON(w, 200, `{"result":"success","data":{"url":"https://kdrive.io/s/fresh","right":"public"}}`)
 			}
 		})
 		info, err := fx.Client.Shares.Publish(ctx, 5)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(info.ShareURL).To(Equal("https://kdrive.io/s/fresh"))
-		Expect(postCalled.Load()).To(BeTrue())
+		Expect(postQuery).To(Equal("right=public"))
 	})
 
-	It("creates when GET fails (falls back to POST)", func() {
-		fx.Mux.HandleFunc("/2/drive/1234/files/5/shares", func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == "GET" {
-				writeJSON(w, 500, `{"error":"transient"}`)
+	It("returns a GET error other than 404 without creating a link", func() {
+		var postCalled atomic.Bool
+		fx.Mux.HandleFunc("/2/drive/1234/files/5/link", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "POST" {
+				postCalled.Store(true)
+			}
+			writeJSON(w, 403, `{"result":"error","error":{"code":"forbidden"}}`)
+		})
+		_, err := fx.Client.Shares.Publish(ctx, 5)
+		Expect(err).To(HaveOccurred())
+		Expect(postCalled.Load()).To(BeFalse())
+	})
+
+	It("reads the link when the POST finds it already created", func() {
+		var gets atomic.Int32
+		fx.Mux.HandleFunc("/2/drive/1234/files/5/link", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "POST" {
+				writeJSON(w, 400, `{"result":"error","error":{"code":"file_share_link_already_exists"}}`)
 				return
 			}
-			writeJSON(w, 200, `{"data":{"share_url":"https://kdrive.io/s/after-err"}}`)
+			if gets.Add(1) == 1 {
+				writeJSON(w, 404, `{"result":"error","error":{"code":"object_not_found"}}`)
+				return
+			}
+			writeJSON(w, 200, `{"result":"success","data":{"url":"https://kdrive.io/s/race"}}`)
 		})
 		info, err := fx.Client.Shares.Publish(ctx, 5)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(info.ShareURL).To(Equal("https://kdrive.io/s/after-err"))
+		Expect(info.ShareURL).To(Equal("https://kdrive.io/s/race"))
 	})
 
-	It("fails if POST returns empty url", func() {
-		fx.Mux.HandleFunc("/2/drive/1234/files/5/shares", func(w http.ResponseWriter, r *http.Request) {
+	It("fails if the reply has no url", func() {
+		fx.Mux.HandleFunc("/2/drive/1234/files/5/link", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == "GET" {
-				writeJSON(w, 200, `{"data":[]}`)
+				writeJSON(w, 404, `{"result":"error"}`)
 				return
 			}
-			writeJSON(w, 200, `{"data":{}}`)
+			writeJSON(w, 200, `{"result":"success","data":{}}`)
 		})
 		_, err := fx.Client.Shares.Publish(ctx, 5)
 		Expect(err).To(HaveOccurred())

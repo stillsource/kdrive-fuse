@@ -2,7 +2,7 @@ package kdriveapi
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -16,42 +16,30 @@ type SharesService struct {
 	client *Client
 }
 
-// Publish returns the first existing public share link for fileID, creating a new
-// non-password-protected, non-expiring share if none exists.
+// Publish returns the public link of fileID, creating it if it has none.
+// See the kDrive API quirks in CLAUDE.md for the /link route.
 func (s *SharesService) Publish(ctx context.Context, fileID int64) (domain.ShareInfo, error) {
 	if err := domain.ValidateFileID(fileID); err != nil {
 		return domain.ShareInfo{}, err
 	}
-	endpoint := fmt.Sprintf("/files/%d/shares", fileID)
-
-	// Look for an existing share first.
-	var existing struct {
-		Data []domain.ShareInfo `json:"data"`
-	}
-	if err := s.client.decodeJSON(ctx, http.MethodGet, endpoint, nil, &existing); err == nil {
-		for _, sh := range existing.Data {
-			if sh.ShareURL != "" {
-				return sh, nil
-			}
-		}
-	}
-
-	payload, err := json.Marshal(map[string]any{
-		"type":               "public",
-		"password_protected": false,
-		"expiration_date":    0,
-	})
-	if err != nil {
-		return domain.ShareInfo{}, scerr.Wrap(domain.ErrServer, scerr.WithDetailf("marshal share: %v", err))
-	}
-	var created struct {
+	endpoint := fmt.Sprintf("/files/%d/link", fileID)
+	var resp struct {
 		Data domain.ShareInfo `json:"data"`
 	}
-	if err := s.client.decodeJSON(ctx, http.MethodPost, endpoint, payload, &created); err != nil {
+	err := s.client.decodeJSON(ctx, http.MethodGet, endpoint, nil, &resp)
+	if errors.Is(err, domain.ErrNotFound) {
+		err = s.client.decodeJSON(ctx, http.MethodPost, endpoint+"?right=public", nil, &resp)
+		// A retried POST, or a concurrent share, finds the link already
+		// created: read it instead of failing.
+		if err != nil && s.client.decodeJSON(ctx, http.MethodGet, endpoint, nil, &resp) == nil {
+			err = nil
+		}
+	}
+	if err != nil {
 		return domain.ShareInfo{}, err
 	}
-	if created.Data.ShareURL == "" {
-		return domain.ShareInfo{}, scerr.Wrap(domain.ErrServer, scerr.WithDetail("share created but url empty"))
+	if resp.Data.ShareURL == "" {
+		return domain.ShareInfo{}, scerr.Wrap(domain.ErrServer, scerr.WithDetail("share link reply has no url"))
 	}
-	return created.Data, nil
+	return resp.Data, nil
 }

@@ -221,6 +221,7 @@ The sanitization is in `kdriveapi.conflictMode(c string)` (in `files.go`); unrec
 - **Upload body must have an explicit `Content-Length`** — the server rejects chunked-encoded requests. Set `req.ContentLength`.
 - **List pagination default is 10** — loop on `?page=N&per_page=500` until a page returns fewer than 500 entries.
 - **Rename and move refuse a used name** with 409 `conflict_error`: there is no overwrite mode. `DirNode.Rename` deletes the target first to give rename(2) semantics.
+- **Public links live on `/files/{id}/link`**: `GET` answers 404 while there is none, `POST ?right=public` creates one and replies `data.url`. There is no `/files/{id}/shares` route (`method_not_found`).
 - **Delete is soft** — returns `{"cancel_id": "...", "valid_until": ...}`. The file is recoverable from trash until `valid_until`.
 - **Truncate-on-open requires Setattr** — the kernel sends `Setattr(size=0)` before `Open` for `O_TRUNC`. Without `NodeSetattrer` the open returns ENOTSUP and userspace sees "Operation not supported".
 - **Download redirects to a CDN** at `https://*.download.kdrive.infomaniakusercontent.com` — Go's `http.Client` strips `Authorization` on cross-host redirects, but the redirect URL is pre-signed so this is fine.
