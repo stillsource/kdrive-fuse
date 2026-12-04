@@ -48,34 +48,50 @@ var _ = BeforeSuite(func() {
 	Expect(build.Run()).To(Succeed())
 })
 
+// api is the kDrive API the binaries talk to: the fake, or the real one in
+// the live specs.
+type api interface {
+	// apiEnv returns the KDRIVE_* vars that point the binaries at it.
+	apiEnv() []string
+}
+
+// fakeAPI is the in-memory API of package fakekdrive.
+type fakeAPI struct{ *fakekdrive.Server }
+
+func (f fakeAPI) apiEnv() []string {
+	return []string{
+		"KDRIVE_API_TOKEN=" + token,
+		"KDRIVE_DRIVE_ID=" + driveID,
+		"KDRIVE_BASE_URL=" + f.BaseURL(),
+		"KDRIVE_UPLOAD_BASE_URL=" + f.BaseURL(),
+	}
+}
+
 // newServer starts a fake API and checks, at the end of the spec, that the
 // binaries called no route the fake doesn't know.
-func newServer() *fakekdrive.Server {
+func newServer() fakeAPI {
 	srv := fakekdrive.New(token, driveID)
 	DeferCleanup(func() {
 		Expect(srv.Unhandled()).To(BeEmpty(), "routes missing from the fake")
 		srv.Close()
 	})
-	return srv
+	return fakeAPI{srv}
 }
 
 // env is a clean environment: the user's own KDRIVE_* vars must not leak in.
-func env(srv *fakekdrive.Server, home string, extra ...string) []string {
-	return append([]string{
+func env(srv api, home string, extra ...string) []string {
+	e := []string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + home,
 		"XDG_STATE_HOME=" + filepath.Join(home, "state"),
 		"XDG_CACHE_HOME=" + filepath.Join(home, "cache"),
-		"KDRIVE_API_TOKEN=" + token,
-		"KDRIVE_DRIVE_ID=" + driveID,
-		"KDRIVE_BASE_URL=" + srv.BaseURL(),
-		"KDRIVE_UPLOAD_BASE_URL=" + srv.BaseURL(),
 		"KDRIVE_CACHE_TTL_SECONDS=1",
-	}, extra...)
+	}
+	return append(append(e, srv.apiEnv()...), extra...)
 }
 
 // kdrive runs the CLI and returns its stdout, stderr and exit code.
-func kdrive(srv *fakekdrive.Server, home string, args ...string) (string, string, int) {
+func kdrive(srv api, home string, args ...string) (string, string, int) {
 	ctx, cancel := context.WithTimeout(context.Background(), cliTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, filepath.Join(binDir, "kdrive"), args...)
@@ -103,7 +119,7 @@ type daemon struct {
 
 // mount starts kdrive-fuse on a fresh mount point and unmounts it at the end
 // of the spec. cacheDir must exist.
-func mount(srv *fakekdrive.Server, home, cacheDir string) *daemon {
+func mount(srv api, home, cacheDir string) *daemon {
 	requireFUSE()
 	d := &daemon{mnt: filepath.Join(home, "mnt"), done: make(chan struct{})}
 	Expect(os.MkdirAll(d.mnt, 0o755)).To(Succeed())

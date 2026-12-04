@@ -17,8 +17,11 @@ make test                     # unit + integration
 make test-race                # with the race detector
 make test-coverage            # HTML report + total %
 make test-e2e                 # both binaries against a fake kDrive API (needs FUSE)
+make test-e2e-live            # same against the real API, see below
 make lint                     # golangci-lint
 ```
+
+`make test-e2e-live` works in a fresh `run-*` folder under `KDRIVE_E2E_FOLDER_ID` and purges it at the end. It needs `KDRIVE_API_TOKEN`, `KDRIVE_DRIVE_ID` and `KDRIVE_E2E_FOLDER_ID` in the environment. Use a dedicated test folder: the token gives access to the whole drive. CI runs it nightly (`.github/workflows/e2e-live.yml`), never on pull requests.
 
 A FUSE userspace helper is required to run or mount: `fuse3` on Linux, macFUSE on
 macOS.
