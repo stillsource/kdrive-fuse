@@ -62,6 +62,7 @@ pkg/usecase/                    application logic — one type per operation, wi
 ├── list_dir.go                 ListDir (cache-through directory listing)
 ├── read_file.go                ReadFile (content-cache read)
 ├── seed_content.go             SeedContent (lazy pull of remote content for edits)
+├── stream_file.go              StreamFile (ranged stream of a big file, no disk cache)
 ├── commit_write.go             CommitWrite (upload + parent-cache invalidate)
 ├── delete_entry.go             DeleteEntry, rename_entry.go RenameEntry, make_dir.go MakeDir
 └── share_file.go               ShareFile, RevokeShare (the `kdrive share` CLI subcommand)
@@ -120,6 +121,7 @@ pkg/presentation/fuse/          FUSE presentation layer — kernel-driven node/h
 │                               FileNode also implements fs.NodeGetxattrer + fs.NodeListxattrer, exposing
 │                               user.kdrive.{id,created_at,mime_type} as read-only extended attributes.
 ├── errno.go                    toErrno — maps the domain sentinels to errnos (ENOENT, EEXIST, EACCES...), EIO otherwise
+├── stream.go                   streamHandle — files ≥ 64 MiB read from a ranged HTTP stream, no disk cache
 └── xattr.go                    Pure helpers: kdriveXattrs / getXattrValue / listXattrNames
 pkg/presentation/cli/           CLI presentation layer — subcommand dispatcher + sync + share commands
 ├── root.go                     Run(args, version, stdout, stderr) — dispatches --help/--version/sync/share
@@ -181,6 +183,7 @@ The DI container builds the graph once at boot, so every flow below runs through
    - Cache hit: bump atime, return `*os.File`
    - Cache miss: evict LRU if over budget, download full body to `~/.cache/kdrive-fuse/{id}_{mtime}`, return handle
 4. Subsequent `Read(off)` → `ReadAt` on the cached file
+5. A file of 64 MiB or more gets a `streamHandle` instead (`stream.go`): no disk cache, one HTTP stream from the read offset (`StreamFile` use case), kept open across sequential reads. The last 2 MiB stay in memory, because kernel read-ahead can arrive out of order. A read outside that window reopens the stream at its offset; a broken stream is reopened once.
 
 Cache invalidation is implicit: a remote mtime change produces a different cache key. Old entries are orphaned and reclaimed by the LRU sweeper.
 

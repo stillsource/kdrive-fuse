@@ -166,6 +166,9 @@ func (f *FileNode) Open(_ context.Context, flags uint32) (fs.FileHandle, uint32,
 	info := f.getInfo()
 
 	if !writable {
+		if f.kdfs.StreamMinSize > 0 && info.Size >= f.kdfs.StreamMinSize {
+			return &streamHandle{kdfs: f.kdfs, info: info}, fuse.FOPEN_KEEP_CACHE, 0
+		}
 		return &readHandle{kdfs: f.kdfs, info: info}, fuse.FOPEN_KEEP_CACHE, 0
 	}
 

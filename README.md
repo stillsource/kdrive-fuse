@@ -8,6 +8,7 @@ Mount an [Infomaniak kDrive](https://www.infomaniak.com/en/hosting/kdrive) remot
 
 - Mounts a kDrive drive (or any subfolder) as a normal local directory tree — `ls`, `cat`, `cp`, `rm`, `mkdir`, `mv` just work
 - LRU disk cache at `~/.cache/kdrive-fuse/{fileID}_{last_modified_at}` — invalidates automatically when the remote file changes; configurable byte budget
+- Files of 64 MiB or more (videos) stream from the read offset instead: playback starts at once, seeking works, and they don't evict the cache
 - Streaming downloads with HTTP `Range`; first read fetches the body, subsequent reads are local
 - In-place edits of existing files, committed on close (see notes below)
 - Large files (> 16 MB) upload via the kDrive chunked upload-session flow (16 MB chunks, parallel multi-connection uploads, per-chunk retry, cancel-on-failure)

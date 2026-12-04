@@ -38,12 +38,12 @@ type mountFixture struct {
 	Root  *DirNode
 }
 
-func newMountFixture(fake *servicefakes.FilesFake) *mountFixture {
-	return newMountFixtureTTL(fake, time.Minute)
+func newMountFixture(fake *servicefakes.FilesFake, tune ...func(*KDriveFS)) *mountFixture {
+	return newMountFixtureTTL(fake, time.Minute, tune...)
 }
 
 // newMountFixtureTTL is newMountFixture with a chosen listing-cache TTL.
-func newMountFixtureTTL(fake *servicefakes.FilesFake, listTTL time.Duration) *mountFixture {
+func newMountFixtureTTL(fake *servicefakes.FilesFake, listTTL time.Duration, tune ...func(*KDriveFS)) *mountFixture {
 	tmp := GinkgoT().TempDir()
 	mnt := filepath.Join(tmp, "mnt")
 	Expect(os.Mkdir(mnt, 0o755)).To(Succeed())
@@ -52,6 +52,9 @@ func newMountFixtureTTL(fake *servicefakes.FilesFake, listTTL time.Duration) *mo
 	disk, err := contentcache.NewDiskCache(cache, 1<<20, fake, nil)
 	Expect(err).NotTo(HaveOccurred())
 	kdfs := NewKDriveFS(fake, listTTL, disk, false)
+	for _, t := range tune {
+		t(kdfs)
+	}
 	root := NewRootDirNode(kdfs, 1)
 
 	ttl := 50 * time.Millisecond

@@ -30,6 +30,11 @@ type KDriveFS struct {
 	RenameEntry *usecase.RenameEntry
 	MakeDir     *usecase.MakeDir
 	SetMtime    *usecase.SetMtime
+	StreamFile  *usecase.StreamFile
+
+	// StreamMinSize is the file size from which a read streams the file
+	// instead of caching it whole. Zero turns streaming off.
+	StreamMinSize int64
 
 	// Uid/Gid are stamped onto every node's attributes. kDrive has no POSIX
 	// ownership, so without this nodes default to root (uid 0) and the mounting
@@ -56,17 +61,19 @@ type KDriveFS struct {
 func NewKDriveFS(files fileClient, cacheTTL time.Duration, disk service.ContentCache, readOnly bool) *KDriveFS {
 	listing := listingcache.NewDirCache(cacheTTL)
 	return &KDriveFS{
-		ListDir:     usecase.NewListDir(files, listing),
-		ReadFile:    usecase.NewReadFile(disk),
-		SeedContent: usecase.NewSeedContent(files),
-		CommitWrite: usecase.NewCommitWrite(files, listing),
-		DeleteEntry: usecase.NewDeleteEntry(files, listing),
-		RenameEntry: usecase.NewRenameEntry(files, listing),
-		MakeDir:     usecase.NewMakeDir(files, listing),
-		SetMtime:    usecase.NewSetMtime(files, listing),
-		Uid:         uint32(os.Getuid()),
-		Gid:         uint32(os.Getgid()),
-		ReadOnly:    readOnly,
+		ListDir:       usecase.NewListDir(files, listing),
+		ReadFile:      usecase.NewReadFile(disk),
+		SeedContent:   usecase.NewSeedContent(files),
+		CommitWrite:   usecase.NewCommitWrite(files, listing),
+		DeleteEntry:   usecase.NewDeleteEntry(files, listing),
+		RenameEntry:   usecase.NewRenameEntry(files, listing),
+		MakeDir:       usecase.NewMakeDir(files, listing),
+		SetMtime:      usecase.NewSetMtime(files, listing),
+		StreamFile:    usecase.NewStreamFile(files),
+		StreamMinSize: defaultStreamMinSize,
+		Uid:           uint32(os.Getuid()),
+		Gid:           uint32(os.Getgid()),
+		ReadOnly:      readOnly,
 	}
 }
 
