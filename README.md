@@ -204,7 +204,7 @@ On the first push to a non-empty remote (or with `--refresh`), `kdrive sync` boo
 | Share | ✅ | get-or-create public link |
 | Chunked upload (> 16 MB) | ✅ | upload-session flow, 16 MB chunks, parallel requests, per-chunk retry |
 | Trash browsing / management | ✅ | `kdrive trash` (list/restore/purge/empty) |
-| xattrs for kDrive metadata | ❌ | roadmap |
+| xattrs for kDrive metadata | ✅ | read-only `user.kdrive.{id,created_at,mime_type}` (`getfattr -d`) |
 
 In-place rewrites through the mount (`echo > existing`, truncating edits) are committed on close: the working file is filled lazily and uploaded once the content is final, so the kernel's FLUSH/WRITE ordering can't drop data.
 
