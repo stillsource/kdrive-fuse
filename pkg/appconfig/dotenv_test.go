@@ -120,6 +120,15 @@ var _ = Describe("dotEnvVars discovery", func() {
 		Expect(m).To(Equal(map[string]string{"KDRIVE_DRIVE_ID": "fromconfig"}))
 	})
 
+	It("names the env file to fill when a required var is missing", func() {
+		cfg := GinkgoT().TempDir()
+		GinkgoT().Setenv("KDRIVE_ENV_FILE", "")
+		GinkgoT().Setenv("XDG_CONFIG_HOME", cfg)
+		GinkgoT().Setenv("KDRIVE_API_TOKEN", "")
+		_, err := Load(context.Background())
+		Expect(err).To(MatchError(ContainSubstring(filepath.Join(cfg, "kdrive-fuse", "env"))))
+	})
+
 	It("makes Load fail when KDRIVE_ENV_FILE points at a missing file", func() {
 		GinkgoT().Setenv("KDRIVE_ENV_FILE", filepath.Join(GinkgoT().TempDir(), "absent.env"))
 		_, err := Load(context.Background())

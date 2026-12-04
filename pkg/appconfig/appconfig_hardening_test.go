@@ -11,6 +11,7 @@ import (
 
 var _ = Describe("Load from the OS environment", func() {
 	It("reads the required vars set in the environment", func() {
+		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir()) // keep the user's env file out
 		GinkgoT().Setenv("KDRIVE_API_TOKEN", "tok")
 		GinkgoT().Setenv("KDRIVE_DRIVE_ID", "123")
 		c, err := Load(context.Background())

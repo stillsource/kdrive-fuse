@@ -45,7 +45,12 @@ func Load(ctx context.Context) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("appconfig: %w", err)
 	}
-	return load(ctx, lookuperFor(fileVars))
+	c, err := load(ctx, lookuperFor(fileVars))
+	if err != nil && os.Getenv(dotEnvFileVar) == "" {
+		// The default file moved from ./.env: say where it is now.
+		err = fmt.Errorf("%w (env file: %s, or set %s)", err, defaultEnvFile(), dotEnvFileVar)
+	}
+	return c, err
 }
 
 // load is the testable core: it reads from an explicit Lookuper.
