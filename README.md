@@ -118,7 +118,7 @@ kdrive sync --verify
 | `--force` | Override the deletion guard and the drift guards: a file changed on the other side gets overwritten |
 | `--delete-threshold F` | Refuse to delete more than fraction `F` of the tracked files (default `0.20`). `1` allows any deletion and keeps the drift guards, unlike `--force` |
 | `--assume-new` | (push only) Skip the first-run bootstrap; treat every local file as new |
-| `--refresh` | (push only) Re-bootstrap the manifest from a fresh remote index |
+| `--refresh` | (push only) Re-bootstrap the manifest from a fresh remote index; a file deleted on the web is uploaded again |
 | `--verify` | After the run, report local vs remote presence + size differences (also runs with `--dry-run`) |
 | `--jobs N` | Concurrent transfers (default 8) |
 

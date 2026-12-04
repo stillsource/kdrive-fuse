@@ -64,6 +64,18 @@ func Push(ctx context.Context, opts PushOptions, files FilesPort, rootID int64, 
 		if err != nil {
 			return Result{}, fmt.Errorf("remote index: %w", err)
 		}
+		if opts.Refresh {
+			// A file gone from the remote must plan as an upload again.
+			var gone []string
+			m.Range(func(rel string, _ manifest.Entry) {
+				if _, ok := idx[rel]; !ok {
+					gone = append(gone, rel)
+				}
+			})
+			for _, rel := range gone {
+				m.Delete(rel)
+			}
+		}
 		if bootstrap {
 			Bootstrap(m, idx, local)
 		}
