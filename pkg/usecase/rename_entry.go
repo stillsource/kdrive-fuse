@@ -20,8 +20,12 @@ func NewRenameEntry(files service.FileManager, cache service.ListingCache) *Rena
 
 // Execute relocates fileID into destDirID when it differs from srcDirID, then
 // renames to newName when it differs from oldName. Caches for both dirs are
-// invalidated on success.
+// invalidated even on error: a failed call may still have changed the remote
+// (a rename after a done move, a move that timed out after the server applied
+// it).
 func (u *RenameEntry) Execute(ctx context.Context, fileID, srcDirID, destDirID int64, oldName, newName string) error {
+	defer u.cache.Invalidate(destDirID)
+	defer u.cache.Invalidate(srcDirID)
 	if destDirID != srcDirID {
 		if err := u.files.Move(ctx, fileID, destDirID); err != nil {
 			return err
@@ -32,7 +36,5 @@ func (u *RenameEntry) Execute(ctx context.Context, fileID, srcDirID, destDirID i
 			return err
 		}
 	}
-	u.cache.Invalidate(srcDirID)
-	u.cache.Invalidate(destDirID)
 	return nil
 }

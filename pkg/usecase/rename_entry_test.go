@@ -89,7 +89,7 @@ var _ = Describe("RenameEntry", func() {
 		Expect(ok).To(BeFalse())
 	})
 
-	It("returns the error and invalidates neither listing when Move fails", func() {
+	It("returns the error and still invalidates both listings when Move fails", func() {
 		boom := errors.New("move boom")
 		files.MoveResults[fileID] = boom
 
@@ -99,16 +99,14 @@ var _ = Describe("RenameEntry", func() {
 		// Rename is never attempted after a Move failure.
 		Expect(files.GetRenameCalls()).To(BeEmpty())
 
-		// Both pre-seeded listings survive — no invalidation on failure.
-		src, ok := cache.Get(srcDirID)
-		Expect(ok).To(BeTrue())
-		Expect(src).To(Equal([]domain.FileInfo{{ID: fileID, Name: "old"}}))
-		dest, ok := cache.Get(destDirID)
-		Expect(ok).To(BeTrue())
-		Expect(dest).To(Equal([]domain.FileInfo{{ID: 1, Name: "other"}}))
+		// The server may have applied the move before the error: read again.
+		_, ok := cache.Get(srcDirID)
+		Expect(ok).To(BeFalse())
+		_, ok = cache.Get(destDirID)
+		Expect(ok).To(BeFalse())
 	})
 
-	It("leaves the move applied but skips cache invalidation when Rename fails after a successful Move", func() {
+	It("invalidates both listings when Rename fails after a successful Move", func() {
 		boom := errors.New("rename boom")
 		files.RenameResults[fileID] = servicefakes.RenameResult{Err: boom}
 
@@ -119,12 +117,10 @@ var _ = Describe("RenameEntry", func() {
 		Expect(files.GetMoveCalls()).To(Equal([]servicefakes.MoveCall{{FileID: fileID, DestDirID: destDirID}}))
 		Expect(files.GetRenameCalls()).To(Equal([]servicefakes.RenameCall{{FileID: fileID, NewName: "new"}}))
 
-		// Neither cache is invalidated when the operation errors mid-flight.
-		src, ok := cache.Get(srcDirID)
-		Expect(ok).To(BeTrue())
-		Expect(src).To(Equal([]domain.FileInfo{{ID: fileID, Name: "old"}}))
-		dest, ok := cache.Get(destDirID)
-		Expect(ok).To(BeTrue())
-		Expect(dest).To(Equal([]domain.FileInfo{{ID: 1, Name: "other"}}))
+		// The file left srcDir: both listings must be read again.
+		_, ok := cache.Get(srcDirID)
+		Expect(ok).To(BeFalse())
+		_, ok = cache.Get(destDirID)
+		Expect(ok).To(BeFalse())
 	})
 })
