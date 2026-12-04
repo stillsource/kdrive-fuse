@@ -346,6 +346,32 @@ var _ = Describe("DirNode via FUSE mount — mutating paths", func() {
 		Expect(calls[0].Conflict).To(Equal(""))
 	})
 
+	It("sets the mtime of a new file not uploaded yet (cp -p), without calling the API", func() {
+		fx := newMountFixture(baseFake())
+		p := filepath.Join(fx.Dir, "copy.txt")
+		f, err := os.Create(p)
+		Expect(err).NotTo(HaveOccurred())
+		defer f.Close() //nolint:errcheck // test cleanup
+		when := time.Unix(1700000000, 0)
+		Expect(os.Chtimes(p, when, when)).To(Succeed())
+		Expect(fx.Fake.SetModifiedAtCalls).To(BeEmpty())
+	})
+
+	It("gives two files being created distinct inode numbers", func() {
+		fx := newMountFixture(baseFake())
+		a, err := os.Create(filepath.Join(fx.Dir, "a.txt"))
+		Expect(err).NotTo(HaveOccurred())
+		defer a.Close()                                     //nolint:errcheck // test cleanup
+		b, err := os.Create(filepath.Join(fx.Dir, "b.txt")) // same name length
+		Expect(err).NotTo(HaveOccurred())
+		defer b.Close() //nolint:errcheck // test cleanup
+		sa, err := a.Stat()
+		Expect(err).NotTo(HaveOccurred())
+		sb, err := b.Stat()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sa.Sys().(*syscall.Stat_t).Ino).NotTo(Equal(sb.Sys().(*syscall.Stat_t).Ino))
+	})
+
 	It("does not upload a file created and closed without writing (no 0-byte placeholder)", func() {
 		fx := newMountFixture(baseFake())
 		f, err := os.Create(filepath.Join(fx.Dir, "placeholder.txt"))

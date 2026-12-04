@@ -82,7 +82,12 @@ func (f *FileNode) Setattr(ctx context.Context, _ fs.FileHandle, in *fuse.SetAtt
 			wh.truncateTo(int64(size))
 		}
 	}
-	if mt, ok := in.GetMTime(); ok {
+	if mt, ok := in.GetMTime(); ok && f.info.ID == 0 {
+		// A new file not uploaded yet (touch or cp -p before close): there is
+		// no remote file to stamp. Keep the time for Getattr; the upload sets
+		// its own.
+		f.info.LastModifiedAt = mt.Unix()
+	} else if ok {
 		_, parent := f.EmbeddedInode().Parent()
 		if parent == nil {
 			slog.Error("setattr mtime: no parent", "name", f.info.Name)

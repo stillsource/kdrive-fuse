@@ -235,7 +235,7 @@ kDrive has no POSIX ownership. Every node stamps the mounting user's uid/gid (`K
 
 kDrive file/folder IDs are used directly as FUSE inode numbers (`uint64(f.ID)`). Stable across restarts.
 
-Exception: `Create` uses a temporary inode (`folderID<<32 ^ len(name)`) until the first `Flush` completes. The `FileNode.info` is patched with the real ID via the upload callback, so subsequent `Open(O_WRONLY)` enters edit mode correctly.
+Exception: `Create` uses a temporary inode (top bit set, plus a counter, so it never matches a kDrive id or another new file) until the first `Flush` completes. A `touch` on that file before its upload only records the time locally. The `FileNode.info` is patched with the real ID via the upload callback, so subsequent `Open(O_WRONLY)` enters edit mode correctly.
 
 ## Tests
 
