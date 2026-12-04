@@ -183,7 +183,7 @@ func modifiedOrNow(modifiedAt, now int64) int64 {
 // once the body is sent, so the body goes through an idleReader: a server
 // that stops reading it fails the request instead of hanging it.
 func (c *Client) doUpload(req *http.Request) (*http.Response, error) {
-	if req.Body == nil {
+	if req.Body == nil || req.Body == http.NoBody {
 		return c.uploadHTTP.Do(req)
 	}
 	ctx, cancel := context.WithCancelCause(req.Context())
@@ -316,7 +316,11 @@ func (s *FilesService) Upload(ctx context.Context, in service.UploadInput) (doma
 		// retry. Without NopCloser, a transient 5xx/429 leaves the body (e.g. the
 		// writeHandle's *os.File) closed, and the retry fails with
 		// "seek: file already closed". NopCloser keeps the caller's body open.
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, io.NopCloser(in.Body))
+		var body io.Reader = io.NopCloser(in.Body)
+		if in.Size == 0 {
+			body = http.NoBody // anything else goes out chunked, which the API rejects
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, body)
 		if err != nil {
 			return domain.FileInfo{}, scerr.Wrap(domain.ErrValidation, scerr.WithDetailf("build upload req: %v", err))
 		}

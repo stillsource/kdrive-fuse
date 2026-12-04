@@ -283,6 +283,21 @@ var _ = Describe("FilesService", func() {
 			Expect(gotURL).To(ContainSubstring("last_modified_at=1234567890"))
 		})
 
+		It("sends an empty file with a zero Content-Length, not chunked", func() {
+			var cl int64 = -2
+			var te []string
+			fx.Mux.HandleFunc("/2/drive/1234/upload", func(w http.ResponseWriter, r *http.Request) {
+				cl, te = r.ContentLength, r.TransferEncoding
+				writeJSON(w, 200, `{"data":{"id":6,"name":"e.txt","type":"file","size":0}}`)
+			})
+			_, err := fx.Client.Files.Upload(ctx, service.UploadInput{
+				ParentID: 1, Name: "e.txt", Body: bytes.NewReader(nil), Size: 0,
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cl).To(BeZero())
+			Expect(te).To(BeEmpty())
+		})
+
 		It("fails an upload whose body the server stops reading", func() {
 			fx.Client.idleTimeout = 100 * time.Millisecond
 			fx.Mux.HandleFunc("/2/drive/1234/upload", func(w http.ResponseWriter, r *http.Request) {
