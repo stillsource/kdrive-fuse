@@ -70,6 +70,8 @@ func New(token, driveID string) *Server {
 	s.nodes[RootID] = &node{info: domain.FileInfo{ID: RootID, Name: "root", Type: domain.FileTypeDir}}
 
 	mux := http.NewServeMux()
+	// Routes are on API v2, except last-modified: the real API only has it
+	// in v3.
 	routes := map[string]http.HandlerFunc{
 		"GET /2/drive/{drive}/files/{id}/files":               s.list,
 		"GET /2/drive/{drive}/files/{id}":                     s.stat,
@@ -78,7 +80,7 @@ func New(token, driveID string) *Server {
 		"DELETE /2/drive/{drive}/files/{id}":                  s.remove,
 		"POST /2/drive/{drive}/files/{id}/rename":             s.rename,
 		"POST /2/drive/{drive}/files/{id}/move/{dest}":        s.move,
-		"POST /2/drive/{drive}/files/{id}/last-modified":      s.setMtime,
+		"POST /3/drive/{drive}/files/{id}/last-modified":      s.setMtime,
 		"POST /2/drive/{drive}/upload":                        s.upload,
 		"POST /2/drive/{drive}/upload/session/start":          s.sessionStart,
 		"POST /2/drive/{drive}/upload/session/{token}/chunk":  s.sessionChunk,

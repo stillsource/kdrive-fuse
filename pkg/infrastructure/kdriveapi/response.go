@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	scerr "github.com/scality/go-errors"
@@ -109,9 +110,21 @@ func (c *Client) doRaw(ctx context.Context, method, url, contentType string, bod
 	)
 }
 
-// decodeJSON runs do() and unmarshals a JSON response.
+// decodeJSON calls a v2 route and unmarshals its JSON response.
 func (c *Client) decodeJSON(ctx context.Context, method, endpoint string, body []byte, out any) error {
-	resp, err := c.do(ctx, method, endpoint, body)
+	return c.decodeJSONAt(ctx, method, c.baseURL+"/"+c.driveID+endpoint, body, out)
+}
+
+// decodeJSONV3 is decodeJSON on API v3, for the few routes v2 lacks. The v3
+// base is the v2 base with its "/2/drive" suffix swapped for "/3/drive", so a
+// KDRIVE_BASE_URL override keeps working for both.
+func (c *Client) decodeJSONV3(ctx context.Context, method, endpoint string, body []byte, out any) error {
+	base := strings.TrimSuffix(c.baseURL, "/2/drive") + "/3/drive"
+	return c.decodeJSONAt(ctx, method, base+"/"+c.driveID+endpoint, body, out)
+}
+
+func (c *Client) decodeJSONAt(ctx context.Context, method, url string, body []byte, out any) error {
+	resp, err := c.doRaw(ctx, method, url, "application/json", body, nil)
 	if err != nil {
 		return err
 	}
