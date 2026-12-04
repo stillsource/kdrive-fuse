@@ -166,7 +166,7 @@ The DI container builds the graph once at boot, so every flow below runs through
 6. `RunPush` executes the plan with a worker pool (`--jobs`, default 8): uploads via `*FilesService`, directory resolution via `remoteindex.Resolver` (resolve-or-create, cached, serialized); updates the manifest on each success
 7. `manifest.Save(manifestPath)` persists the updated baseline
 
-**Manifest location:** `$XDG_STATE_HOME/kdrive/<sha256(absLocal+"\n"+remote)>.tsv` (falls back to `~/.local/state/kdrive/`). One TSV file per (local root, remote root) pair; lives outside the synced tree.
+**Manifest location:** `$XDG_STATE_HOME/kdrive/<sha256(absLocal+"\n"+remote)>.tsv` (falls back to `~/.local/state/kdrive/`). One TSV file per (local root, remote root) pair; lives outside the synced tree. A sync holds a `flock` on `<manifest>.lock` for its whole run, so a second sync of the same pair fails at once instead of overwriting the first one's entries.
 
 **Change detection rationale:** the kDrive API exposes no content hash for already-uploaded files, so size + mtime is the change signal. A file present on both sides at the same size is treated as correct (uploads are hash-verified by kDrive on ingest). Use `--verify` for an explicit post-sync check.
 

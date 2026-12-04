@@ -13,6 +13,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/stillsource/kdrive-fuse/pkg/domain"
+	"github.com/stillsource/kdrive-fuse/pkg/infrastructure/manifest"
 	"github.com/stillsource/kdrive-fuse/pkg/service"
 	"github.com/stillsource/kdrive-fuse/pkg/syncer"
 )
@@ -102,6 +103,18 @@ var _ = Describe("runSync with a fake backend", func() {
 		Expect(code).To(Equal(0))
 		Expect(out.String()).To(ContainSubstring("synced: 1 uploaded"))
 		Expect(ff.uploads).To(Equal(1))
+	})
+
+	It("refuses to run while another sync holds the same manifest", func() {
+		ff := &fakeSyncFiles{}
+		stub(ff, mpath)
+		unlock, err := manifest.Lock(mpath)
+		Expect(err).NotTo(HaveOccurred())
+		defer unlock()
+		code := runSync([]string{root, "Remote"}, out, errb)
+		Expect(code).To(Equal(1))
+		Expect(errb.String()).To(ContainSubstring("another kdrive sync"))
+		Expect(ff.uploads).To(Equal(0))
 	})
 
 	It("dry-run prints a plan and uploads nothing", func() {

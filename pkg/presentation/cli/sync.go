@@ -124,6 +124,12 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "kdrive sync: %v\n", err)
 		return 1
 	}
+	unlock, err := manifest.Lock(mpath)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "kdrive sync: %v\n", err)
+		return 1
+	}
+	defer unlock()
 
 	if opts.twoWay {
 		// Note: --assume-new, --refresh, and --detect-moves do not apply to --two-way.
