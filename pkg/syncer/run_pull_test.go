@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -43,6 +44,13 @@ var _ = Describe("PullExecutor", func() {
 		data, err := os.ReadFile(filepath.Join(root, "2025", "a.jpg"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(data)).To(Equal("hello"))
+	})
+
+	It("downloads a file whose name is near the 255-byte limit", func() {
+		name := strings.Repeat("n", 250) + ".jpg"
+		ex := syncer.NewPullExecutor(root, &fakeDownloader{content: map[int64][]byte{7: []byte("hi")}})
+		_, _, err := ex.Download(context.Background(), name, 7)
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("errors when the remote content is unavailable", func() {

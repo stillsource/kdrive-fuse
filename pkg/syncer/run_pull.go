@@ -3,6 +3,7 @@ package syncer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -150,7 +151,7 @@ func (e *PullExecutor) Download(ctx context.Context, rel string, remoteID int64)
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return 0, 0, err
 	}
-	tmp := filepath.Join(filepath.Dir(dst), partialPrefix+filepath.Base(dst))
+	tmp := filepath.Join(filepath.Dir(dst), fmt.Sprintf("%s%d", partialPrefix, remoteID)) // short: the name may be near NAME_MAX
 	f, err := os.Create(tmp)
 	if err != nil {
 		return 0, 0, err
