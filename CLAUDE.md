@@ -71,7 +71,7 @@ pkg/infrastructure/             the adapters — concrete implementations of the
 ├── kdriveapi/                  internal HTTP adapter for the kDrive REST API v2 (NOT a public library)
 │   ├── client.go               Client + New(token, driveID, opts ...Option)
 │   ├── options.go              WithBaseURL / WithUploadBaseURL / WithLogger / WithRetries / WithHTTPClient / WithUploadTimeout
-│   │                           JSON calls use a 60s http client; downloads a client with no total timeout (60s to get the headers; the ctx bounds the rest); uploads a separate 2m client; default 5 retries, a per-request timeout included
+│   │                           JSON calls use a 60s http client; downloads and uploads use clients with no total timeout (it would also bound the body): 60s / 2m to get the response headers, and a download body that stalls 60s fails; default 5 retries, a per-request timeout included for GET only (a replayed POST may have been applied)
 │   ├── response.go             request / retry / decode plumbing
 │   ├── ports.go                the service interfaces the client satisfies
 │   ├── files.go                *FilesService (List, Stat, Download, DownloadStream, Upload, Mkdir, Delete, Rename, Move, SetModifiedAt)

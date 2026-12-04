@@ -65,7 +65,7 @@ func (c *Client) doRaw(ctx context.Context, hc *http.Client, method, url, conten
 		resp, err := hc.Do(req)
 		if err != nil {
 			lastErr = err
-			if !isRetryableError(ctx, err) {
+			if !isRetryableError(ctx, err, method == http.MethodGet || method == http.MethodHead) {
 				c.observe(method, "error")
 				return nil, scerr.Wrap(domain.ErrServer,
 					scerr.WithDetail("transport error"),

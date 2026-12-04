@@ -119,16 +119,46 @@ func (s *FilesService) DownloadStream(ctx context.Context, fileID, off, length i
 	case off > 0:
 		headers = map[string]string{"Range": fmt.Sprintf("bytes=%d-", off)}
 	}
+	ctx, cancel := context.WithCancel(ctx)
 	resp, err := s.client.doRaw(ctx, s.client.stream, http.MethodGet,
 		s.client.baseURL+"/"+s.client.driveID+endpoint,
 		"", nil, headers)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
+	var body io.ReadCloser = newIdleReader(resp.Body, s.client.idleTimeout, cancel)
 	if s.client.metrics != nil {
-		return countingReadCloser{resp.Body, s.client.metrics.AddBytesDownloaded}, nil
+		body = countingReadCloser{body, s.client.metrics.AddBytesDownloaded}
 	}
-	return resp.Body, nil
+	return body, nil
+}
+
+// idleReader cancels the request when its body gives no byte for d, so a
+// stalled download fails instead of blocking its reader forever.
+type idleReader struct {
+	io.ReadCloser
+	timer  *time.Timer
+	d      time.Duration
+	cancel context.CancelFunc
+}
+
+func newIdleReader(rc io.ReadCloser, d time.Duration, cancel context.CancelFunc) *idleReader {
+	return &idleReader{ReadCloser: rc, timer: time.AfterFunc(d, cancel), d: d, cancel: cancel}
+}
+
+func (r *idleReader) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if n > 0 {
+		r.timer.Reset(r.d)
+	}
+	return n, err
+}
+
+func (r *idleReader) Close() error {
+	r.timer.Stop()
+	r.cancel()
+	return r.ReadCloser.Close()
 }
 
 // modifiedOrNow returns modifiedAt, or now when it is not set.
@@ -247,7 +277,7 @@ func (s *FilesService) Upload(ctx context.Context, in service.UploadInput) (doma
 		resp, err := s.client.uploadHTTP.Do(req)
 		if err != nil {
 			lastErr = err
-			if !isRetryableError(ctx, err) {
+			if !isRetryableError(ctx, err, false) {
 				return domain.FileInfo{}, scerr.Wrap(domain.ErrServer,
 					scerr.WithDetail("upload transport"),
 					scerr.CausedBy(err),

@@ -61,7 +61,12 @@ func shouldRetry(status int) bool {
 
 // isRetryableError says whether a transport-level error (dial, TLS, etc.) is
 // retryable. It is not once ctx is done. A deadline error while ctx is still
-// live is a per-request timeout (one slow reply), so it is retried.
-func isRetryableError(ctx context.Context, err error) bool {
-	return err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled)
+// live is a per-request timeout (one slow reply): it is retried only for an
+// idempotent request, since the server may have applied the first one (a
+// replayed upload creates "name (1)", a replayed mkdir gets 409).
+func isRetryableError(ctx context.Context, err error, idempotent bool) bool {
+	if err == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	return idempotent || !errors.Is(err, context.DeadlineExceeded)
 }

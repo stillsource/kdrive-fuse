@@ -117,6 +117,19 @@ var _ = Describe("FilesService", func() {
 			Expect(calls.Load()).To(BeNumerically(">=", 2))
 		})
 
+		It("does not replay a POST that timed out: the server may have applied it", func() {
+			fx.Client.http.Timeout = 50 * time.Millisecond
+			var calls atomic.Int32
+			fx.Mux.HandleFunc("/2/drive/1234/files/5/directory", func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				time.Sleep(150 * time.Millisecond) // applied, but answered late
+				writeJSON(w, 200, `{"data":{"id":6,"name":"d","type":"dir"}}`)
+			})
+			_, err := fx.Client.Files.Mkdir(ctx, 5, "d")
+			Expect(err).To(HaveOccurred())
+			Expect(calls.Load()).To(Equal(int32(1)))
+		})
+
 		It("maps 404 to ErrNotFound", func() {
 			fx.Mux.HandleFunc("/2/drive/1234/files/99/files", func(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, 404, `{"error":"nope"}`)
@@ -166,6 +179,22 @@ var _ = Describe("FilesService", func() {
 			data, err := fx.Client.Files.Download(ctx, 7)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(data)).To(Equal("slow but steady"))
+		})
+
+		It("fails a body that stalls longer than the idle timeout", func() {
+			fx.Client.idleTimeout = 50 * time.Millisecond
+			fx.Mux.HandleFunc("/2/drive/1234/files/7/download", func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte("start"))
+				w.(http.Flusher).Flush()
+				select { // stalls, until the client gives up
+				case <-r.Context().Done():
+				case <-time.After(5 * time.Second):
+				}
+			})
+			start := time.Now()
+			_, err := fx.Client.Files.Download(ctx, 7)
+			Expect(err).To(HaveOccurred())
+			Expect(time.Since(start)).To(BeNumerically("<", 2*time.Second))
 		})
 
 		It("rejects invalid id", func() {

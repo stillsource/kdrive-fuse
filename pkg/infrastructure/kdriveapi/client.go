@@ -15,6 +15,7 @@ const (
 const (
 	defaultHTTPTimeout    = 60 * time.Second
 	defaultUploadTimeout  = 2 * time.Minute
+	defaultIdleTimeout    = 60 * time.Second
 	defaultMaxRetries     = 5
 	defaultInitialBackoff = time.Second
 )
@@ -22,9 +23,10 @@ const (
 // Client is the top-level kDrive API client. It groups operations into services
 // (Files, Shares). Safe for concurrent use.
 type Client struct {
-	http              *http.Client // JSON calls (list/stat/rename/mkdir/delete)
-	stream            *http.Client // downloads: no total timeout, see newStreamClient
-	uploadHTTP        *http.Client // uploads: longer timeout for large/slow transfers
+	http              *http.Client  // JSON calls (list/stat/rename/mkdir/delete)
+	stream            *http.Client  // downloads: no total timeout, see headerTimeoutClient
+	uploadHTTP        *http.Client  // uploads: no total timeout either, see headerTimeoutClient
+	idleTimeout       time.Duration // a download body that stalls this long fails
 	log               *slog.Logger
 	baseURL           string
 	uploadBaseURL     string
@@ -39,13 +41,20 @@ type Client struct {
 	Shares *SharesService
 }
 
-// newStreamClient returns the download client. http.Client.Timeout also
-// bounds reading the body, so a download longer than it would fail midway.
-// This client bounds only the wait for the response headers; the caller's
-// context bounds the rest.
-func newStreamClient() *http.Client {
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.ResponseHeaderTimeout = defaultHTTPTimeout
+// headerTimeoutClient returns a client for transfers of any length.
+// http.Client.Timeout also bounds sending and reading the body, so a big
+// download or upload would fail midway on a slow link. This client bounds
+// only the wait for the response headers, after the request is sent. A
+// download that stalls is cut by its idle timeout (see DownloadStream). A
+// transport that is not an *http.Transport (a test double) gets a total
+// timeout instead.
+func headerTimeoutClient(rt http.RoundTripper, d time.Duration) *http.Client {
+	t, ok := rt.(*http.Transport)
+	if !ok {
+		return &http.Client{Transport: rt, Timeout: d}
+	}
+	t = t.Clone()
+	t.ResponseHeaderTimeout = d
 	return &http.Client{Transport: t}
 }
 
@@ -58,11 +67,10 @@ func newStreamClient() *http.Client {
 // slog.Default, 5 retries / 1s backoff).
 func New(token, driveID string, opts ...Option) *Client {
 	c := &Client{
-		http:   &http.Client{Timeout: defaultHTTPTimeout},
-		stream: newStreamClient(),
-		uploadHTTP: &http.Client{
-			Timeout: defaultUploadTimeout,
-		},
+		http:           &http.Client{Timeout: defaultHTTPTimeout},
+		stream:         headerTimeoutClient(http.DefaultTransport, defaultHTTPTimeout),
+		uploadHTTP:     headerTimeoutClient(http.DefaultTransport, defaultUploadTimeout),
+		idleTimeout:    defaultIdleTimeout,
 		log:            slog.Default(),
 		baseURL:        DefaultBaseURL,
 		uploadBaseURL:  DefaultUploadBaseURL,

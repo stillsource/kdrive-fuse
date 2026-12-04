@@ -60,20 +60,21 @@ var _ = Describe("isRetryableError", func() {
 	cancel()
 
 	It("nil is not retryable", func() {
-		Expect(isRetryableError(live, nil)).To(BeFalse())
+		Expect(isRetryableError(live, nil, true)).To(BeFalse())
 	})
 	It("ctx.Canceled is not retryable", func() {
-		Expect(isRetryableError(live, context.Canceled)).To(BeFalse())
+		Expect(isRetryableError(live, context.Canceled, true)).To(BeFalse())
 	})
-	It("a per-request timeout is retryable while the caller's context is live", func() {
-		Expect(isRetryableError(live, context.DeadlineExceeded)).To(BeTrue())
+	It("a per-request timeout is retryable for an idempotent request only", func() {
+		Expect(isRetryableError(live, context.DeadlineExceeded, true)).To(BeTrue())
+		Expect(isRetryableError(live, context.DeadlineExceeded, false)).To(BeFalse())
 	})
 	It("nothing is retryable once the caller's context is done", func() {
-		Expect(isRetryableError(done, context.DeadlineExceeded)).To(BeFalse())
-		Expect(isRetryableError(done, errors.New("dial failed"))).To(BeFalse())
+		Expect(isRetryableError(done, context.DeadlineExceeded, true)).To(BeFalse())
+		Expect(isRetryableError(done, errors.New("dial failed"), true)).To(BeFalse())
 	})
 	It("generic errors are retryable", func() {
-		Expect(isRetryableError(live, errors.New("dial failed"))).To(BeTrue())
+		Expect(isRetryableError(live, errors.New("dial failed"), false)).To(BeTrue())
 	})
 })
 
