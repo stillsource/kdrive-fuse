@@ -82,10 +82,13 @@ func (f *FileNode) Setattr(ctx context.Context, _ fs.FileHandle, in *fuse.SetAtt
 			wh.truncateTo(int64(size))
 		}
 	}
-	if mt, ok := in.GetMTime(); ok && f.info.ID == 0 {
-		// A new file not uploaded yet (touch or cp -p before close): there is
-		// no remote file to stamp. Keep the time for Getattr; the upload sets
-		// its own.
+	f.mu.Lock()
+	wh := f.wh
+	f.mu.Unlock()
+	if mt, ok := in.GetMTime(); ok && (wh != nil && wh.holdMtime(mt.Unix()) || f.info.ID == 0) {
+		// A write not uploaded yet (cp -p sets the time before close): the
+		// upload carries the time, a SetMtime now would be overwritten by it.
+		// A new file never written has no remote file to stamp at all.
 		f.info.LastModifiedAt = mt.Unix()
 	} else if ok {
 		_, parent := f.EmbeddedInode().Parent()
@@ -237,10 +240,23 @@ type writeHandle struct {
 	onUploaded     func(domain.FileInfo)
 	node           *FileNode // set by Open; lets a late Setattr truncate this handle
 	mu             sync.Mutex
-	uploaded       bool // content already committed to the server
-	wrote          bool // at least one Write happened
-	truncated      bool // a truncate was requested (suppresses the remote seed)
-	seeded         bool // remote content has been pulled into the working file
+	uploaded       bool  // content already committed to the server
+	wrote          bool  // at least one Write happened
+	truncated      bool  // a truncate was requested (suppresses the remote seed)
+	seeded         bool  // remote content has been pulled into the working file
+	mtime          int64 // modification time for the next upload, 0 for now
+}
+
+// holdMtime keeps t for the upload still to come, and reports whether there
+// is one.
+func (h *writeHandle) holdMtime(t int64) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.wrote || h.uploaded {
+		return false
+	}
+	h.mtime = t
+	return true
 }
 
 // truncateTo resizes the buffered tempfile. The kernel may send a truncating
@@ -288,6 +304,7 @@ func (h *writeHandle) Write(ctx context.Context, data []byte, off int64) (uint32
 		return 0, syscall.EIO
 	}
 	h.wrote = true
+	h.mtime = 0 // a write makes the file modified now
 	return uint32(n), 0
 }
 
@@ -346,6 +363,7 @@ func (h *writeHandle) commitLocked(ctx context.Context) syscall.Errno {
 		Body:           h.tmp,
 		Size:           stat.Size(),
 		Conflict:       conflict,
+		ModifiedAt:     h.mtime,
 	}
 	info, err := h.commit.Execute(ctx, in, h.parentID)
 	if err != nil {

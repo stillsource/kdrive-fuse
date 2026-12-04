@@ -19,4 +19,7 @@ type UploadInput struct {
 	// mode). "" defaults to "error" (fail on a duplicate name); "version" keeps
 	// the existing file as a prior version; "rename" appends " (1)" to the name.
 	Conflict string
+	// ModifiedAt is the modification time to give the file (Unix seconds).
+	// Zero means now.
+	ModifiedAt int64
 }

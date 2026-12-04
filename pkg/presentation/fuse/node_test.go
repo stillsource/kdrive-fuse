@@ -315,6 +315,38 @@ var _ = Describe("DirNode via FUSE mount — mutating paths", func() {
 		Expect(fx.Fake.GetUploadCalls()[0].ExistingFileID).To(Equal(int64(0)))
 	})
 
+	It("uploads a new file with the mtime set before close (cp -p)", func() {
+		fx := newMountFixture(baseFake())
+		p := filepath.Join(fx.Dir, "kept.txt")
+		f, err := os.Create(p)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.WriteString("data")
+		Expect(err).NotTo(HaveOccurred())
+		t := time.Unix(1234567890, 0)
+		Expect(os.Chtimes(p, t, t)).To(Succeed())
+		Expect(f.Close()).To(Succeed())
+		calls := fx.Fake.GetUploadCalls()
+		Expect(calls).NotTo(BeEmpty())
+		Expect(calls[len(calls)-1].ModifiedAt).To(Equal(int64(1234567890)))
+		Expect(fx.Fake.GetSetModifiedAtCalls()).To(BeEmpty())
+	})
+
+	It("uploads an edited file with the mtime set before close, not SetMtime then upload", func() {
+		fx := newMountFixture(baseFake())
+		p := filepath.Join(fx.Dir, "hello.txt")
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_TRUNC, 0)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.WriteString("new")
+		Expect(err).NotTo(HaveOccurred())
+		t := time.Unix(1234567890, 0)
+		Expect(os.Chtimes(p, t, t)).To(Succeed())
+		Expect(f.Close()).To(Succeed())
+		calls := fx.Fake.GetUploadCalls()
+		Expect(calls).NotTo(BeEmpty())
+		Expect(calls[len(calls)-1].ModifiedAt).To(Equal(int64(1234567890)))
+		Expect(fx.Fake.GetSetModifiedAtCalls()).To(BeEmpty())
+	})
+
 	It("applies an ftruncate to a file being created", func() {
 		fake := baseFake()
 		var got atomic.Value

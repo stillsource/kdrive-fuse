@@ -112,7 +112,7 @@ func (s *FilesService) uploadSessionParallel(
 		hasher.Add(h)
 	}
 
-	info, err := s.sessionFinish(ctx, token, totalChunks, hasher.Sum())
+	info, err := s.sessionFinish(ctx, token, totalChunks, hasher.Sum(), in.ModifiedAt)
 	if err != nil {
 		s.sessionCancel(ctx, token)
 		return domain.FileInfo{}, err
@@ -153,7 +153,7 @@ func (s *FilesService) uploadSessionSequential(
 		remaining -= clen
 	}
 
-	info, err := s.sessionFinish(ctx, token, totalChunks, hasher.Sum())
+	info, err := s.sessionFinish(ctx, token, totalChunks, hasher.Sum(), in.ModifiedAt)
 	if err != nil {
 		s.sessionCancel(ctx, token)
 		return domain.FileInfo{}, err
@@ -234,13 +234,13 @@ func (s *FilesService) sessionChunk(ctx context.Context, token string, number, s
 	return nil
 }
 
-func (s *FilesService) sessionFinish(ctx context.Context, token string, totalChunks int64, totalHash string) (domain.FileInfo, error) {
+func (s *FilesService) sessionFinish(ctx context.Context, token string, totalChunks int64, totalHash string, modifiedAt int64) (domain.FileInfo, error) {
 	now := time.Now().Unix()
 	body := map[string]any{
 		"total_chunk_hash": totalHash,
 		"total_chunks":     totalChunks,
 		"created_at":       now,
-		"last_modified_at": now,
+		"last_modified_at": modifiedOrNow(modifiedAt, now),
 	}
 	jsonBody, err := json.Marshal(body)
 	if err != nil {

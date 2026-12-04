@@ -131,6 +131,14 @@ func (s *FilesService) DownloadStream(ctx context.Context, fileID, off, length i
 	return resp.Body, nil
 }
 
+// modifiedOrNow returns modifiedAt, or now when it is not set.
+func modifiedOrNow(modifiedAt, now int64) int64 {
+	if modifiedAt > 0 {
+		return modifiedAt
+	}
+	return now
+}
+
 // conflictMode returns a valid kDrive upload conflict value, defaulting to
 // "error" for empty or unrecognized input.
 func conflictMode(c string) string {
@@ -189,8 +197,9 @@ func (s *FilesService) Upload(ctx context.Context, in service.UploadInput) (doma
 	q := url.Values{}
 	q.Set("total_size", strconv.FormatInt(in.Size, 10))
 	q.Set("total_chunk_hash", hashStr)
-	now := strconv.FormatInt(time.Now().Unix(), 10)
-	q.Set("last_modified_at", now)
+	nowUnix := time.Now().Unix()
+	now := strconv.FormatInt(nowUnix, 10)
+	q.Set("last_modified_at", strconv.FormatInt(modifiedOrNow(in.ModifiedAt, nowUnix), 10))
 	if in.ExistingFileID > 0 {
 		q.Set("file_id", strconv.FormatInt(in.ExistingFileID, 10))
 	} else {

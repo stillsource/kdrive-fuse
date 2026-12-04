@@ -71,14 +71,16 @@ var _ = Describe("FilesService.Upload — chunked session", func() {
 		})
 
 		info, err := fx.Client.Files.Upload(context.Background(), service.UploadInput{
-			ParentID: 7,
-			Name:     "big.bin",
-			Body:     bytes.NewReader(content),
-			Size:     int64(len(content)),
+			ParentID:   7,
+			Name:       "big.bin",
+			Body:       bytes.NewReader(content),
+			Size:       int64(len(content)),
+			ModifiedAt: 1234567890,
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(info.ID).To(Equal(int64(99)))
 		Expect(info.LastModifiedAt).To(Equal(int64(1700000000)))
+		Expect(finishBody["last_modified_at"]).To(BeEquivalentTo(1234567890), "the given mtime, not now")
 
 		// start body (create mode)
 		Expect(startBody["file_name"]).To(Equal("big.bin"))
