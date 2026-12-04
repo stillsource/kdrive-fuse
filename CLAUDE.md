@@ -76,7 +76,7 @@ pkg/infrastructure/             the adapters — concrete implementations of the
 │   ├── ports.go                the service interfaces the client satisfies
 │   ├── files.go                *FilesService (List, Stat, Download, DownloadStream, Upload, Mkdir, Delete, Rename, Move, SetModifiedAt)
 │   ├── trash.go                *FilesService trash methods (ListTrash, RestoreTrash, PurgeTrash, EmptyTrash)
-│   ├── shares.go               *SharesService (Publish)
+│   ├── shares.go               *SharesService (Publish, Revoke)
 │   ├── errors.go               HTTP-status → domain-sentinel mapping
 │   └── internal/hash/xxh3.go   xxh3-64 + "xxh3:" prefix for upload hashing
 ├── listingcache/memory.go      DirCache — TTL cache for directory listings; NewDirCache(ttl)
@@ -148,7 +148,7 @@ The DI container builds the graph once at boot, so every flow below runs through
 
 `cmd/kdrive` is a command-line companion to the FUSE daemon. `pkg/presentation/cli.Run` dispatches subcommands: `sync` and `share`.
 
-**`kdrive share REMOTE_PATH`** resolves a path under the drive root to a file ID (read-only listing via `remoteindex.Lister` — never creates directories), calls `usecase.NewShareFile(sharer).Execute(ctx, fileID)` which wraps `service.Sharer.Publish`, and prints `domain.ShareInfo.ShareURL` to stdout. The backend seam (`shareBackend` package var) mirrors the `syncBackend` pattern so tests can inject fakes. Intermediate segments must be directories; the final segment must be a non-directory file.
+**`kdrive share REMOTE_PATH`** resolves a path under the drive root to a file ID (read-only listing via `remoteindex.Lister` — never creates directories), calls `usecase.NewShareFile(sharer).Execute(ctx, fileID)` which wraps `service.Sharer.Publish`, and prints `domain.ShareInfo.ShareURL` to stdout. The backend seam (`shareBackend` package var) mirrors the `syncBackend` pattern so tests can inject fakes. Intermediate segments must be directories; the final segment must be a non-directory file. With `--revoke`, it calls `usecase.RevokeShare` instead (`Sharer.Revoke`, a `DELETE` on the link; no link counts as done) and prints nothing.
 
 **`kdrive trash`** manages the kDrive trash via four subcommands: `list` (pages all trashed items, prints id/name/size), `restore <FILE_ID>` (POST /trash/{id}/restore), `purge <FILE_ID> --yes` (DELETE /trash/{id}, permanent), `empty --yes` (DELETE /trash, permanent). Destructive operations (`purge`, `empty`) require `--yes` or exit 1 with an irreversibility warning. The `trashBackend` package-var seam and `trasher` interface (in `trash.go`) follow the same pattern as `shareBackend`/`syncBackend`. Backed by four new methods on `*kdriveapi.FilesService`: `ListTrash`, `RestoreTrash`, `PurgeTrash`, `EmptyTrash` (in `pkg/infrastructure/kdriveapi/trash.go`).
 
