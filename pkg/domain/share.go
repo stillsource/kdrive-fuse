@@ -1,7 +1,6 @@
 package domain
 
-// ShareInfo is the subset of share metadata returned by kDrive that this client exposes.
+// ShareInfo is the subset of a kDrive public link that this client exposes.
 type ShareInfo struct {
-	ID       int64  `json:"id,omitempty"`
-	ShareURL string `json:"share_url"`
+	ShareURL string `json:"url"`
 }
