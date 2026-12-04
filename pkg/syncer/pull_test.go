@@ -148,6 +148,25 @@ var _ = Describe("Pull", func() {
 		Expect(string(m)).NotTo(ContainSubstring("a.jpg"), "untracked, so a push uploads it as new")
 	})
 
+	It("counts a kept locally-modified file in the delete guard baseline", func() {
+		for i := range int64(4) {
+			name := string(rune('a'+i)) + ".txt"
+			rem.folders[1] = append(rem.folders[1], domain.FileInfo{ID: 10 + i, Name: name, Type: domain.FileTypeFile, Size: 1, LastModifiedAt: 100})
+			rem.content[10+i] = []byte("x")
+		}
+		_, err := syncer.Pull(context.Background(), opts(), rem, 1, mpath, &strings.Builder{})
+		Expect(err).NotTo(HaveOccurred())
+		// 5 tracked; a.txt and b.txt go remotely, b.txt was edited locally.
+		rem.folders[1] = rem.folders[1][:1:1]
+		rem.folders[1] = append(rem.folders[1], domain.FileInfo{ID: 12, Name: "c.txt", Type: domain.FileTypeFile, Size: 1, LastModifiedAt: 100},
+			domain.FileInfo{ID: 13, Name: "d.txt", Type: domain.FileTypeFile, Size: 1, LastModifiedAt: 100})
+		Expect(os.WriteFile(filepath.Join(root, "b.txt"), []byte("LOCAL EDIT"), 0o644)).To(Succeed())
+
+		res, err := syncer.Pull(context.Background(), opts(), rem, 1, mpath, &strings.Builder{})
+		Expect(err).NotTo(HaveOccurred(), "1 delete of 5 tracked is not above the 20% guard")
+		Expect(res.Deleted).To(Equal(1))
+	})
+
 	It("still deletes an unmodified file that was deleted remotely", func() {
 		emptyRemote()
 		o := opts()
