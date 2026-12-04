@@ -130,6 +130,32 @@ var _ = Describe("Pull", func() {
 		Expect(statErr).NotTo(HaveOccurred()) // still there
 	})
 
+	It("keeps a locally-modified file that was deleted remotely", func() {
+		emptyRemote()
+		Expect(os.WriteFile(filepath.Join(root, "a.jpg"), []byte("LOCAL EDIT"), 0o644)).To(Succeed())
+		o := opts()
+		o.DeleteThreshold = 1 // past the guard without --force, which also skips this check
+		var out strings.Builder
+		res, err := syncer.Pull(context.Background(), o, rem, 1, mpath, &out)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Deleted).To(Equal(0))
+		Expect(out.String()).To(ContainSubstring("skip (local changed): a.jpg"))
+		data, err := os.ReadFile(filepath.Join(root, "a.jpg"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(data)).To(Equal("LOCAL EDIT"))
+	})
+
+	It("still deletes an unmodified file that was deleted remotely", func() {
+		emptyRemote()
+		o := opts()
+		o.DeleteThreshold = 1
+		res, err := syncer.Pull(context.Background(), o, rem, 1, mpath, &strings.Builder{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Deleted).To(Equal(1))
+		_, statErr := os.Stat(filepath.Join(root, "a.jpg"))
+		Expect(os.IsNotExist(statErr)).To(BeTrue())
+	})
+
 	It("refuses to delete locally beyond the guard threshold", func() {
 		emptyRemote() // baseline of 1, one local delete planned -> 1*5 > 1
 		_, err := syncer.Pull(context.Background(), opts(), rem, 1, mpath, &strings.Builder{})

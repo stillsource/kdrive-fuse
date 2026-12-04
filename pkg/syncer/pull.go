@@ -37,8 +37,8 @@ type PullOptions struct {
 
 // Pull mirrors the remote folder rootID onto opts.LocalRoot, using the manifest
 // at manifestPath as the baseline. It always builds a remote index. A download
-// that would overwrite a locally-modified file (one that differs from the
-// baseline) is skipped with a warning unless Force. In DryRun it prints the plan
+// or a delete that would lose a locally-modified file (one that differs from
+// the baseline) is skipped with a warning unless Force. In DryRun it prints the plan
 // to out and changes nothing; otherwise it executes and saves the manifest.
 func Pull(ctx context.Context, opts PullOptions, files PullPort, rootID int64, manifestPath string, out io.Writer) (PullResult, error) {
 	idx, err := remoteindex.Build(ctx, files, rootID)
@@ -88,19 +88,17 @@ func indexLocal(local []LocalFile) map[string]LocalFile {
 	return m
 }
 
-// filterDrift drops download items that would overwrite a local file diverging
-// from the manifest baseline (an unpushed local edit or an untracked file),
-// warning on each. Deletes and downloads with no local file are kept.
+// filterDrift drops the items that would overwrite or delete a local file
+// diverging from the manifest baseline (an unpushed local edit or an
+// untracked file), warning on each. Items with no local file are kept.
 func filterDrift(items []PullItem, localIdx map[string]LocalFile, m *manifest.Manifest, out io.Writer) []PullItem {
 	kept := make([]PullItem, 0, len(items))
 	for _, it := range items {
-		if it.Op == PullDownload {
-			if lf, exists := localIdx[it.Rel]; exists {
-				e, tracked := m.Get(it.Rel)
-				if !tracked || lf.Size != e.Size || lf.Mtime != e.LocalMtime {
-					_, _ = fmt.Fprintf(out, "skip (local changed): %s\n", it.Rel)
-					continue
-				}
+		if lf, exists := localIdx[it.Rel]; exists {
+			e, tracked := m.Get(it.Rel)
+			if !tracked || lf.Size != e.Size || lf.Mtime != e.LocalMtime {
+				_, _ = fmt.Fprintf(out, "skip (local changed): %s\n", it.Rel)
+				continue
 			}
 		}
 		kept = append(kept, it)
