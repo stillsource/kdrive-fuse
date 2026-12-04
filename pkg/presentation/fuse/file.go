@@ -292,8 +292,11 @@ var _ fs.FileWriter = (*writeHandle)(nil)
 var _ fs.FileFlusher = (*writeHandle)(nil)
 var _ fs.FileReleaser = (*writeHandle)(nil)
 
+// UploadTempPrefix starts the name of every working file of an open write.
+const UploadTempPrefix = "kdrive-upload-"
+
 func newWriteHandle(tempDir string, seed *usecase.SeedContent, commit *usecase.CommitWrite, parentID, existingFileID int64, name string, onUploaded func(domain.FileInfo)) (*writeHandle, error) {
-	tmp, err := os.CreateTemp(tempDir, "kdrive-upload-*")
+	tmp, err := os.CreateTemp(tempDir, UploadTempPrefix+"*")
 	if err != nil {
 		return nil, err
 	}

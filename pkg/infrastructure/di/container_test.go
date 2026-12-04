@@ -120,6 +120,17 @@ var _ = Describe("DI Container", func() {
 		Expect(stale).NotTo(BeAnExistingFile())
 	})
 
+	It("KDriveFS leaves the other files of the uploads dir alone", func() {
+		cacheDir := GinkgoT().TempDir()
+		mine := filepath.Join(cacheDir, "uploads", "notes.txt")
+		Expect(os.MkdirAll(filepath.Dir(mine), 0o700)).To(Succeed())
+		Expect(os.WriteFile(mine, []byte("x"), 0o600)).To(Succeed())
+
+		_, err := di.NewContainer(baseConfig(cacheDir)).KDriveFS()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(mine).To(BeAnExistingFile())
+	})
+
 	It("KDriveFS propagates a content-cache error", func() {
 		c := di.NewContainer(baseConfig(blockedCacheDir()))
 		_, err := c.KDriveFS()
