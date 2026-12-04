@@ -57,6 +57,7 @@ func Pull(ctx context.Context, opts PullOptions, files PullPort, rootID int64, m
 		local = nil // fresh pull into a not-yet-existing directory
 	}
 
+	adoptSameSize(m, idx, local)
 	items := PlanPull(idx, m)
 	baseline := m.Len() // before filterDrift untracks the files it keeps
 	if !opts.Force {
@@ -110,6 +111,20 @@ func filterDrift(items []PullItem, localIdx map[string]LocalFile, m *manifest.Ma
 		kept = append(kept, it)
 	}
 	return kept
+}
+
+// adoptSameSize tracks the untracked local files that have the size of their
+// remote twin, so a pull into a tree that is already there does not skip them
+// on every run. A file of another size stays untracked: filterDrift keeps it.
+// shortcut: the API has no content hash, so same size counts as same content.
+func adoptSameSize(m *manifest.Manifest, idx map[string]remoteindex.Entry, local []LocalFile) {
+	for _, f := range local {
+		r, ok := idx[f.Rel]
+		if _, tracked := m.Get(f.Rel); tracked || !ok || r.Size != f.Size {
+			continue
+		}
+		m.Set(f.Rel, manifest.Entry{Size: r.Size, LocalMtime: f.Mtime, RemoteID: r.ID, RemoteMtime: r.Mtime})
+	}
 }
 
 func dropPullDeletes(items []PullItem) []PullItem {

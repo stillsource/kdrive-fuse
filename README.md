@@ -190,7 +190,7 @@ kdrive search budget 2025 | cut -f3 | xargs -d '\n' -n1 kdrive share
 
 The kDrive API exposes no content hash for existing files, which is why size + mtime is used as the change signal rather than a checksum. Use `--verify` to confirm presence and size correctness after a push.
 
-On the first push to a non-empty remote (or with `--refresh`), `kdrive sync` bootstraps the manifest from a fresh remote index so existing files are not re-uploaded wholesale.
+On the first push to a non-empty remote (or with `--refresh`), `kdrive sync` bootstraps the manifest from a fresh remote index so existing files are not re-uploaded wholesale. A pull into a folder that already holds the files does the same: an untracked local file of the remote size is adopted, not downloaded again.
 
 `kdrive` also reads the same `KDRIVE_API_TOKEN`, `KDRIVE_DRIVE_ID`, and related `KDRIVE_*` environment variables as the daemon.
 

@@ -112,6 +112,29 @@ var _ = Describe("Pull", func() {
 
 	// emptyRemote establishes a baseline (pulls a.jpg), then removes it from the
 	// remote so the next pull plans a local delete.
+	It("adopts a local file that already matches the remote on a first pull", func() {
+		Expect(os.WriteFile(filepath.Join(root, "a.jpg"), []byte("hello"), 0o644)).To(Succeed())
+		var out strings.Builder
+		res, err := syncer.Pull(context.Background(), opts(), rem, 1, mpath, &out)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Downloaded).To(Equal(0))
+		Expect(out.String()).NotTo(ContainSubstring("skip"))
+		m, err := os.ReadFile(mpath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(m)).To(ContainSubstring("a.jpg"), "tracked, so the next pull is quiet")
+	})
+
+	It("does not adopt a local file whose size differs from the remote", func() {
+		Expect(os.WriteFile(filepath.Join(root, "a.jpg"), []byte("mine!!"), 0o644)).To(Succeed())
+		var out strings.Builder
+		_, err := syncer.Pull(context.Background(), opts(), rem, 1, mpath, &out)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out.String()).To(ContainSubstring("skip (local changed): a.jpg"))
+		data, err := os.ReadFile(filepath.Join(root, "a.jpg"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(data)).To(Equal("mine!!"))
+	})
+
 	emptyRemote := func() {
 		_, err := syncer.Pull(context.Background(), opts(), rem, 1, mpath, &strings.Builder{})
 		Expect(err).NotTo(HaveOccurred())
