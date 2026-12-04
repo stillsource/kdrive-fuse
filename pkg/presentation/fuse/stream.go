@@ -79,14 +79,13 @@ func (h *streamHandle) readAt(dest []byte, off int64) (int, error) {
 		n, err := io.ReadFull(h.rc, h.buf[l:l+int(end-h.pos)])
 		h.buf = h.buf[:l+n]
 		h.pos += int64(n)
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			break // the end of the file
-		}
+		// end is within info.Size, so a stream that stops before it was
+		// cut, or the file shrank: an error, never an end of file.
 		if err != nil {
 			return 0, err
 		}
 	}
-	n := copy(dest, h.buf[off-h.winStart:min(end, h.pos)-h.winStart])
+	n := copy(dest, h.buf[off-h.winStart:end-h.winStart])
 	if drop := int64(len(h.buf)) - window; drop > 0 {
 		h.buf = h.buf[drop:]
 		h.winStart += drop

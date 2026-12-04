@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"syscall"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -21,6 +22,7 @@ var _ = Describe("Reading a file above the stream size", func() {
 		fx          *mountFixture
 		data        []byte
 		brokenStart atomic.Bool // the stream from 0 fails after 1 MiB
+		shrunk      atomic.Bool // the remote file is now 1 MiB, the listing still says 4
 	)
 
 	BeforeEach(func() {
@@ -33,7 +35,11 @@ var _ = Describe("Reading a file above the stream size", func() {
 			{ID: 40, Name: "video.mkv", Type: domain.FileTypeFile, Size: size, LastModifiedAt: 100},
 		}}
 		brokenStart.Store(false)
+		shrunk.Store(false)
 		fake.DownloadStreamStub = func(_ context.Context, _, off, _ int64) (io.ReadCloser, error) {
+			if shrunk.Load() {
+				return io.NopCloser(bytes.NewReader(data[min(off, 1<<20) : 1<<20])), nil
+			}
 			if off == 0 && brokenStart.Load() {
 				return io.NopCloser(io.MultiReader(bytes.NewReader(data[:1<<20]), errReader{})), nil
 			}
@@ -70,8 +76,20 @@ var _ = Describe("Reading a file above the stream size", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(bytes.Equal(got, data)).To(BeTrue())
 	})
+
+	It("fails a read past the end of a file that shrank, without a crash", func() {
+		shrunk.Store(true)
+		f, err := os.Open(filepath.Join(fx.Dir, "video.mkv"))
+		Expect(err).NotTo(HaveOccurred())
+		defer f.Close() //nolint:errcheck // test cleanup
+		buf := make([]byte, 100)
+		_, err = f.ReadAt(buf, 0)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.ReadAt(buf, 1<<20+100<<10)
+		Expect(err).To(MatchError(syscall.EIO))
+	})
 })
 
 type errReader struct{}
 
-func (errReader) Read([]byte) (int, error) { return 0, io.ErrClosedPipe }
+func (errReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF } // a body cut short
