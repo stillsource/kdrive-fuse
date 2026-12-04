@@ -106,6 +106,20 @@ var _ = Describe("writeHandle", func() {
 		Expect(bodies).To(Equal([]string{"one two\n", "one"}))
 	})
 
+	It("an ftruncate to a non-zero size keeps the head of the remote file", func() {
+		fake.DownloadStreamResults = map[int64]servicefakes.DownloadStreamResult{
+			10: {Data: []byte("ABCDEFGHIJ")},
+		}
+		var bodies []string
+		fake.UploadStub = uploadRecorder(&bodies)
+		wh := newWH(1, 10, "f.txt", nil)
+
+		wh.truncateTo(5)
+		_, _ = wh.Write(ctx, []byte("x"), 0)
+		Expect(wh.Release(ctx)).To(BeZero())
+		Expect(bodies).To(Equal([]string{"xBCDE"}))
+	})
+
 	It("a truncate then write uploads only the new bytes (no stale tail)", func() {
 		fake.DownloadStreamResults = map[int64]servicefakes.DownloadStreamResult{
 			10: {Data: []byte("ABCDEFGHIJ")},

@@ -240,10 +240,12 @@ type writeHandle struct {
 	onUploaded     func(domain.FileInfo)
 	node           *FileNode // set by Open; lets a late Setattr truncate this handle
 	mu             sync.Mutex
-	uploaded       bool  // the server holds the current buffer
-	wrote          bool  // at least one Write happened
-	truncated      bool  // a truncate was requested (suppresses the remote seed)
-	seeded         bool  // remote content has been pulled into the working file
+	uploaded       bool // the server holds the current buffer
+	wrote          bool // at least one Write happened
+	truncated      bool // a truncate was requested (suppresses the remote seed)
+	seeded         bool // remote content has been pulled into the working file
+	cutAt          int64
+	cutPending     bool  // an ftruncate to cutAt waits for the seed
 	mtime          int64 // modification time for the next upload, 0 for now
 }
 
@@ -264,11 +266,18 @@ func (h *writeHandle) holdMtime(t int64) bool {
 func (h *writeHandle) truncateTo(n int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.truncated = true
-	h.seeded = true // a truncate means we won't pull remote content under the new bytes
 	if h.wrote {
 		h.uploaded = false // an ftruncate after a Flush must be committed too
 	}
+	if n > 0 && !h.seeded && !h.truncated && h.existingFileID != 0 {
+		// The first n bytes of the remote file stay: cut them after the
+		// seed, which waits for the first write.
+		h.cutAt, h.cutPending = n, true
+		return
+	}
+	h.truncated = true
+	h.seeded = true // a truncate means we won't pull remote content under the new bytes
+	h.cutPending = false
 	if h.tmp != nil {
 		_ = h.tmp.Truncate(n)
 	}
@@ -307,7 +316,7 @@ func (h *writeHandle) Write(ctx context.Context, data []byte, off int64) (uint32
 		return 0, syscall.EIO
 	}
 	h.wrote = true
-	h.mtime = 0 // a write makes the file modified now
+	h.mtime = 0        // a write makes the file modified now
 	h.uploaded = false // a write after a Flush must be committed again
 	return uint32(n), 0
 }
@@ -328,6 +337,12 @@ func (h *writeHandle) seedLocked(ctx context.Context) syscall.Errno {
 	if _, err := io.Copy(h.tmp, rc); err != nil {
 		slog.Error("seed copy", "id", h.existingFileID, "err", err)
 		return syscall.EIO
+	}
+	if h.cutPending {
+		if err := h.tmp.Truncate(h.cutAt); err != nil {
+			return syscall.EIO
+		}
+		h.cutPending = false
 	}
 	h.seeded = true
 	return 0
