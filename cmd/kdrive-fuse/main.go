@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	kdfuse "github.com/stillsource/kdrive-fuse/pkg/presentation/fuse"
+
 	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
 
@@ -101,16 +103,29 @@ func main() {
 	go func() {
 		<-sig
 		log.Info("unmounting...")
-		if err := server.Unmount(); err != nil {
-			// Busy (a shell sits in the mount, a file is open). Detach it
-			// lazily: the path is free again, and the open files keep working.
-			// server.Wait returns once the last one is closed, so a pending
-			// write still gets committed. systemd's stop timeout bounds the wait.
-			log.Warn("unmount failed, detaching lazily", "err", err)
-			if out, err := exec.Command("fusermount3", "-uz", mnt.Mount).CombinedOutput(); err != nil {
-				log.Error("lazy unmount failed", "err", err, "out", strings.TrimSpace(string(out)))
+		err := server.Unmount()
+		if err == nil {
+			return
+		}
+		log.Warn("unmount failed, detaching lazily", "err", err)
+		// Busy (a shell sits in the mount, a file is open). Detach it lazily:
+		// the path is free again, and the open files keep working. Exit once
+		// the files open for writing are committed; a shell's cwd does not
+		// count. A second signal exits at once.
+		if out, err := exec.Command("fusermount3", "-uz", mnt.Mount).CombinedOutput(); err != nil {
+			log.Error("lazy unmount failed", "err", err, "out", strings.TrimSpace(string(out)))
+			os.Exit(1)
+		}
+		tick := time.NewTicker(100 * time.Millisecond)
+		for kdfuse.OpenWrites() > 0 {
+			select {
+			case <-sig:
+				log.Warn("second signal, exiting with files still open for writing")
+				os.Exit(1)
+			case <-tick.C:
 			}
 		}
+		os.Exit(0)
 	}()
 
 	server.Wait()

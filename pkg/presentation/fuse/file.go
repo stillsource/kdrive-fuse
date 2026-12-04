@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -292,6 +293,13 @@ var _ fs.FileWriter = (*writeHandle)(nil)
 var _ fs.FileFlusher = (*writeHandle)(nil)
 var _ fs.FileReleaser = (*writeHandle)(nil)
 
+// openWrites counts the write handles not released yet.
+var openWrites atomic.Int64
+
+// OpenWrites returns the number of files open for writing whose content may
+// not be committed yet. A stop waits for it to reach zero.
+func OpenWrites() int64 { return openWrites.Load() }
+
 // UploadTempPrefix starts the name of every working file of an open write.
 const UploadTempPrefix = "kdrive-upload-"
 
@@ -300,6 +308,7 @@ func newWriteHandle(tempDir string, seed *usecase.SeedContent, commit *usecase.C
 	if err != nil {
 		return nil, err
 	}
+	openWrites.Add(1)
 	return &writeHandle{
 		seed:           seed,
 		commit:         commit,
@@ -437,6 +446,7 @@ func (h *writeHandle) Release(ctx context.Context) syscall.Errno {
 	if !h.uploaded && h.wrote {
 		_ = h.commitLocked(ctx)
 	}
+	defer openWrites.Add(-1) // after the commit: a stop waits for it
 	tmp := h.tmp
 	h.tmp = nil
 	node := h.node
