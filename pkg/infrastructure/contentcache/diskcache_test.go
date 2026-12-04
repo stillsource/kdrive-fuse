@@ -121,6 +121,14 @@ var _ = Describe("DiskCache", func() {
 		Expect(<-done).To(Succeed())
 	})
 
+	It("refuses a cache dir another cache holds", func() {
+		first, err := NewDiskCache(dir, 8, fake, nil)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = NewDiskCache(dir, 8, fake, nil)
+		Expect(err).To(MatchError(ContainSubstring("in use by another kdrive-fuse")))
+		Expect(first).NotTo(BeNil()) // keeps the first lock alive until here
+	})
+
 	It("drops the partial downloads a crash left", func() {
 		stale := filepath.Join(dir, "9_9.tmp")
 		Expect(os.WriteFile(stale, []byte("x"), 0o600)).To(Succeed())

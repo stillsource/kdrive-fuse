@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/stillsource/kdrive-fuse/pkg/service"
@@ -33,6 +34,7 @@ type DiskCache struct {
 	obs     cacheObserver
 	locks   sync.Map // fileID → *sync.Mutex
 	evictMu sync.Mutex
+	lock    *os.File // holds the flock on dir; see lockDir
 }
 
 // NewDiskCache creates/uses dir to store cached file bodies, capped at maxBytes.
@@ -52,13 +54,31 @@ func NewDiskCache(dir string, maxBytes int64, files service.FileReader, obs cach
 			return nil, fmt.Errorf("disk cache chmod: %w", err)
 		}
 	}
+	lock, err := lockDir(dir)
+	if err != nil {
+		return nil, err
+	}
 	// Partial downloads of a crashed daemon are never evicted: drop them.
-	// shortcut: assumes one daemon per cache dir.
-	stale, _ := filepath.Glob(filepath.Join(dir, "*"+tmpSuffix))
+	// The lock makes sure no other process is downloading into dir.
+	stale, _ := filepath.Glob(filepath.Join(dir, "*_*"+tmpSuffix))
 	for _, p := range stale {
 		_ = os.Remove(p)
 	}
-	return &DiskCache{dir: dir, maxB: maxBytes, files: files, obs: obs}, nil
+	return &DiskCache{dir: dir, maxB: maxBytes, files: files, obs: obs, lock: lock}, nil
+}
+
+// lockDir takes an exclusive lock on dir for the life of the process, so two
+// daemons can't share a cache: each would evict or clean up the other's files.
+func lockDir(dir string) (*os.File, error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, fmt.Errorf("disk cache lock: %w", err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("disk cache %s is in use by another kdrive-fuse: %w", dir, err)
+	}
+	return f, nil
 }
 
 // tmpSuffix marks a download in progress.
