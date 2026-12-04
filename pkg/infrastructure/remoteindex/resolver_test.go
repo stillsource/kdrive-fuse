@@ -103,6 +103,26 @@ var _ = Describe("Resolver", func() {
 		Expect(err).To(HaveOccurred())
 	})
 
+	It("uses the folder a conflicting mkdir reports, instead of failing", func() {
+		fl := &fakeLister{calls: map[int64]int{}, folders: map[int64][]domain.FileInfo{}}
+		// The first try created the folder but its reply was lost; the
+		// retry gets 409.
+		mk := conflictMkdirer(func() {
+			fl.folders[1] = []domain.FileInfo{{ID: 7, Name: "a", Type: domain.FileTypeDir}}
+		})
+		r := remoteindex.NewResolver(fl, mk, 1)
+		id, err := r.Resolve(context.Background(), "a")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(id).To(Equal(int64(7)))
+	})
+
+	It("keeps the conflict error when the folder still isn't there", func() {
+		fl := &fakeLister{calls: map[int64]int{}, folders: map[int64][]domain.FileInfo{}}
+		r := remoteindex.NewResolver(fl, conflictMkdirer(func() {}), 1)
+		_, err := r.Resolve(context.Background(), "a")
+		Expect(errors.Is(err, domain.ErrConflict)).To(BeTrue())
+	})
+
 	It("propagates a mkdir error", func() {
 		fl := &fakeLister{calls: map[int64]int{}, folders: map[int64][]domain.FileInfo{}}
 		mk := &fakeMkdirer{err: errors.New("mkdir boom")}
@@ -111,3 +131,11 @@ var _ = Describe("Resolver", func() {
 		Expect(err).To(HaveOccurred())
 	})
 })
+
+// conflictMkdirer runs created, then fails with ErrConflict.
+type conflictMkdirer func()
+
+func (f conflictMkdirer) Mkdir(context.Context, int64, string) (domain.FileInfo, error) {
+	f()
+	return domain.FileInfo{}, domain.ErrConflict
+}
