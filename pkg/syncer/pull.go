@@ -58,13 +58,14 @@ func Pull(ctx context.Context, opts PullOptions, files PullPort, rootID int64, m
 	}
 
 	items := PlanPull(idx, m)
+	baseline := m.Len() // before filterDrift untracks the files it keeps
 	if !opts.Force {
 		items = filterDrift(items, indexLocal(local), m, out)
 	}
 	if opts.NoDelete {
 		items = dropPullDeletes(items)
 	}
-	if err := GuardPullDeletes(items, m.Len(), opts.DeleteThreshold, opts.Force); err != nil {
+	if err := GuardPullDeletes(items, baseline, opts.DeleteThreshold, opts.Force); err != nil {
 		return PullResult{}, err
 	}
 	if opts.DryRun {
