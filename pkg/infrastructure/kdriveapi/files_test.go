@@ -208,6 +208,7 @@ var _ = Describe("FilesService", func() {
 			var gotRange string
 			fx.Mux.HandleFunc("/2/drive/1234/files/7/download", func(w http.ResponseWriter, r *http.Request) {
 				gotRange = r.Header.Get("Range")
+				w.WriteHeader(http.StatusPartialContent)
 				_, _ = w.Write([]byte("part"))
 			})
 			rc, err := fx.Client.Files.DownloadStream(ctx, 7, 10, 100)
@@ -220,6 +221,7 @@ var _ = Describe("FilesService", func() {
 			var gotRange string
 			fx.Mux.HandleFunc("/2/drive/1234/files/7/download", func(w http.ResponseWriter, r *http.Request) {
 				gotRange = r.Header.Get("Range")
+				w.WriteHeader(http.StatusPartialContent)
 				_, _ = w.Write([]byte("rest"))
 			})
 			rc, err := fx.Client.Files.DownloadStream(ctx, 7, 50, 0)
@@ -238,6 +240,14 @@ var _ = Describe("FilesService", func() {
 			Expect(err).NotTo(HaveOccurred())
 			defer rc.Close()
 			Expect(gotRange).To(Equal(""))
+		})
+
+		It("fails when the server ignores the Range", func() {
+			fx.Mux.HandleFunc("/2/drive/1234/files/7/download", func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte("the whole file"))
+			})
+			_, err := fx.Client.Files.DownloadStream(ctx, 7, 50, 0)
+			Expect(err).To(MatchError(domain.ErrServer))
 		})
 	})
 

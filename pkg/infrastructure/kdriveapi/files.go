@@ -128,6 +128,14 @@ func (s *FilesService) DownloadStream(ctx context.Context, fileID, off, length i
 		cancel(nil)
 		return nil, err
 	}
+	// A 200 to a Range request is the file from byte 0: the caller would
+	// read the wrong bytes.
+	if headers != nil && resp.StatusCode != http.StatusPartialContent {
+		_ = resp.Body.Close()
+		cancel(nil)
+		return nil, scerr.Wrap(domain.ErrServer,
+			scerr.WithDetail(fmt.Sprintf("download range ignored: status %d", resp.StatusCode)))
+	}
 	var body io.ReadCloser = cancelOnClose{newIdleReader(ctx, resp.Body, s.client.idleTimeout, cancel), cancel}
 	if s.client.metrics != nil {
 		body = countingReadCloser{body, s.client.metrics.AddBytesDownloaded}
