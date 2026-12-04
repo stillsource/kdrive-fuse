@@ -59,8 +59,9 @@ func shouldRetry(status int) bool {
 	return status >= 500 || status == http.StatusTooManyRequests
 }
 
-// isRetryableError says whether a transport-level error (dial, TLS, etc.) is retryable.
-// Context cancellation is not retryable.
-func isRetryableError(err error) bool {
-	return err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+// isRetryableError says whether a transport-level error (dial, TLS, etc.) is
+// retryable. It is not once ctx is done. A deadline error while ctx is still
+// live is a per-request timeout (one slow reply), so it is retried.
+func isRetryableError(ctx context.Context, err error) bool {
+	return err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled)
 }

@@ -119,7 +119,7 @@ func (s *FilesService) DownloadStream(ctx context.Context, fileID, off, length i
 	case off > 0:
 		headers = map[string]string{"Range": fmt.Sprintf("bytes=%d-", off)}
 	}
-	resp, err := s.client.doRaw(ctx, http.MethodGet,
+	resp, err := s.client.doRaw(ctx, s.client.stream, http.MethodGet,
 		s.client.baseURL+"/"+s.client.driveID+endpoint,
 		"", nil, headers)
 	if err != nil {
@@ -247,7 +247,7 @@ func (s *FilesService) Upload(ctx context.Context, in service.UploadInput) (doma
 		resp, err := s.client.uploadHTTP.Do(req)
 		if err != nil {
 			lastErr = err
-			if !isRetryableError(err) {
+			if !isRetryableError(ctx, err) {
 				return domain.FileInfo{}, scerr.Wrap(domain.ErrServer,
 					scerr.WithDetail("upload transport"),
 					scerr.CausedBy(err),

@@ -22,7 +22,8 @@ const (
 // Client is the top-level kDrive API client. It groups operations into services
 // (Files, Shares). Safe for concurrent use.
 type Client struct {
-	http              *http.Client // reads (list/stat/download/rename/mkdir/delete)
+	http              *http.Client // JSON calls (list/stat/rename/mkdir/delete)
+	stream            *http.Client // downloads: no total timeout, see newStreamClient
 	uploadHTTP        *http.Client // uploads: longer timeout for large/slow transfers
 	log               *slog.Logger
 	baseURL           string
@@ -38,16 +39,27 @@ type Client struct {
 	Shares *SharesService
 }
 
+// newStreamClient returns the download client. http.Client.Timeout also
+// bounds reading the body, so a download longer than it would fail midway.
+// This client bounds only the wait for the response headers; the caller's
+// context bounds the rest.
+func newStreamClient() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.ResponseHeaderTimeout = defaultHTTPTimeout
+	return &http.Client{Transport: t}
+}
+
 // New returns a Client scoped to a single drive.
 //
 // token is an OAuth bearer token with the "drive" scope.
 // driveID is the numeric drive identifier (as a string).
 //
 // Options override sensible defaults (stdlib http.Client, production URLs,
-// slog.Default, 3 retries / 1s backoff).
+// slog.Default, 5 retries / 1s backoff).
 func New(token, driveID string, opts ...Option) *Client {
 	c := &Client{
-		http: &http.Client{Timeout: defaultHTTPTimeout},
+		http:   &http.Client{Timeout: defaultHTTPTimeout},
+		stream: newStreamClient(),
 		uploadHTTP: &http.Client{
 			Timeout: defaultUploadTimeout,
 		},

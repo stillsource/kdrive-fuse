@@ -27,12 +27,12 @@ func (c *Client) observe(method, status string) {
 // Body must be nil or a rewindable []byte (repeatable for retries).
 // Caller must close the returned response's Body.
 func (c *Client) do(ctx context.Context, method, endpoint string, body []byte) (*http.Response, error) {
-	return c.doRaw(ctx, method, c.baseURL+"/"+c.driveID+endpoint, "application/json", body, nil)
+	return c.doRaw(ctx, c.http, method, c.baseURL+"/"+c.driveID+endpoint, "application/json", body, nil)
 }
 
 // doRaw is the transport core. contentType is set only when body != nil.
 // extraHeaders takes precedence over defaults.
-func (c *Client) doRaw(ctx context.Context, method, url, contentType string, body []byte, extraHeaders map[string]string) (*http.Response, error) {
+func (c *Client) doRaw(ctx context.Context, hc *http.Client, method, url, contentType string, body []byte, extraHeaders map[string]string) (*http.Response, error) {
 	var lastErr error
 	backoff := c.initialBackoff
 
@@ -62,10 +62,10 @@ func (c *Client) doRaw(ctx context.Context, method, url, contentType string, bod
 			req.Header.Set(k, v)
 		}
 
-		resp, err := c.http.Do(req)
+		resp, err := hc.Do(req)
 		if err != nil {
 			lastErr = err
-			if !isRetryableError(err) {
+			if !isRetryableError(ctx, err) {
 				c.observe(method, "error")
 				return nil, scerr.Wrap(domain.ErrServer,
 					scerr.WithDetail("transport error"),
@@ -124,7 +124,7 @@ func (c *Client) decodeJSONV3(ctx context.Context, method, endpoint string, body
 }
 
 func (c *Client) decodeJSONAt(ctx context.Context, method, url string, body []byte, out any) error {
-	resp, err := c.doRaw(ctx, method, url, "application/json", body, nil)
+	resp, err := c.doRaw(ctx, c.http, method, url, "application/json", body, nil)
 	if err != nil {
 		return err
 	}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -102,6 +103,20 @@ var _ = Describe("FilesService", func() {
 			Expect(errors.Is(err, domain.ErrValidation)).To(BeTrue())
 		})
 
+		It("retries a request that timed out", func() {
+			fx.Client.http.Timeout = 50 * time.Millisecond
+			var calls atomic.Int32
+			fx.Mux.HandleFunc("/2/drive/1234/files/5/files", func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == 1 {
+					time.Sleep(150 * time.Millisecond) // one slow reply
+				}
+				writeJSON(w, 200, `{"data":[]}`)
+			})
+			_, err := fx.Client.Files.List(ctx, 5)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(calls.Load()).To(BeNumerically(">=", 2))
+		})
+
 		It("maps 404 to ErrNotFound", func() {
 			fx.Mux.HandleFunc("/2/drive/1234/files/99/files", func(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, 404, `{"error":"nope"}`)
@@ -136,6 +151,21 @@ var _ = Describe("FilesService", func() {
 			data, err := fx.Client.Files.Download(ctx, 7)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(data)).To(Equal("hello world"))
+		})
+
+		It("reads a body that takes longer than the read timeout", func() {
+			fx.Client.http.Timeout = 50 * time.Millisecond
+			fx.Client.stream.Transport.(*http.Transport).ResponseHeaderTimeout = 50 * time.Millisecond
+			fx.Mux.HandleFunc("/2/drive/1234/files/7/download", func(w http.ResponseWriter, r *http.Request) {
+				for _, part := range []string{"slow ", "but ", "steady"} {
+					_, _ = w.Write([]byte(part))
+					w.(http.Flusher).Flush()
+					time.Sleep(40 * time.Millisecond)
+				}
+			})
+			data, err := fx.Client.Files.Download(ctx, 7)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(data)).To(Equal("slow but steady"))
 		})
 
 		It("rejects invalid id", func() {

@@ -321,7 +321,7 @@ func (s *FilesService) doSessionAttempt(ctx context.Context, build func() (*http
 		resp, err := s.client.uploadHTTP.Do(req)
 		if err != nil {
 			lastErr = err
-			if !isRetryableError(err) {
+			if !isRetryableError(ctx, err) {
 				return nil, scerr.Wrap(domain.ErrServer, scerr.WithDetailf("%s transport", op), scerr.CausedBy(err))
 			}
 			s.client.log.Warn("kdrive session request failed",

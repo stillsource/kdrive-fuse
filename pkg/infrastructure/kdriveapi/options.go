@@ -27,23 +27,23 @@ func WithMetrics(m metricsSink) Option {
 }
 
 // WithHTTPClient injects a custom HTTP client (for custom transport, timeouts, etc.).
-// It is used for BOTH reads and uploads, so a test double or custom transport
-// applies everywhere. Default read client: &http.Client{Timeout: 60s};
-// default upload client: &http.Client{Timeout: 2m}. Use WithUploadTimeout to tune
-// only the upload timeout.
+// It is used for JSON calls, downloads and uploads, so a test double or custom
+// transport applies everywhere. Defaults: JSON calls time out after 60s,
+// downloads wait at most 60s for the response headers, uploads time out after
+// 2m. Use WithUploadTimeout to tune only the upload timeout.
 func WithHTTPClient(c *http.Client) Option {
 	return func(k *Client) {
 		if c != nil {
 			k.http = c
+			k.stream = c
 			k.uploadHTTP = c
 		}
 	}
 }
 
-// WithUploadTimeout sets the timeout of the dedicated upload HTTP client while
-// keeping its tuned transport (HTTP/1.1 multi-conn). Uploads of large files (or
-// slow/degraded kDrive responses) need more headroom than the 60s read timeout.
-// Default: 2 minutes.
+// WithUploadTimeout sets the timeout of the dedicated upload HTTP client,
+// keeping its transport. Uploads of large files (or slow kDrive responses) need
+// more headroom than the 60s timeout of JSON calls. Default: 2 minutes.
 func WithUploadTimeout(d time.Duration) Option {
 	return func(k *Client) {
 		if d > 0 {
