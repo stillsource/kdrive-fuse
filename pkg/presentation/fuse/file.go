@@ -266,6 +266,9 @@ func (h *writeHandle) truncateTo(n int64) {
 	defer h.mu.Unlock()
 	h.truncated = true
 	h.seeded = true // a truncate means we won't pull remote content under the new bytes
+	if h.wrote {
+		h.uploaded = false // an ftruncate after a Flush must be committed too
+	}
 	if h.tmp != nil {
 		_ = h.tmp.Truncate(n)
 	}
@@ -330,6 +333,10 @@ func (h *writeHandle) seedLocked(ctx context.Context) syscall.Errno {
 	return 0
 }
 
+// shortcut: each Flush after a write uploads the whole file again, so a loop
+// whose children all write to one redirect (`for ...; done > log`) sends
+// O(n^2) bytes. Fine for this workload; debounce the commit if it shows up.
+//
 // Flush commits the buffered content once at least one Write has happened, so a
 // FLUSH the kernel delivers *before* the WRITEs (which it does on a truncating
 // rewrite) is a harmless no-op. The commit also runs on Release as a safety net.

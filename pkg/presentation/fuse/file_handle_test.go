@@ -94,6 +94,18 @@ var _ = Describe("writeHandle", func() {
 		Expect(fake.DownloadStreamCalls).To(BeEmpty(), "the buffer already holds the content")
 	})
 
+	It("commits an ftruncate that follows a Flush", func() {
+		var bodies []string
+		fake.UploadStub = uploadRecorder(&bodies)
+		wh := newWH(1, 0, "x.txt", nil)
+
+		_, _ = wh.Write(ctx, []byte("one two\n"), 0)
+		Expect(wh.Flush(ctx)).To(BeZero())
+		wh.truncateTo(3)
+		Expect(wh.Release(ctx)).To(BeZero())
+		Expect(bodies).To(Equal([]string{"one two\n", "one"}))
+	})
+
 	It("a truncate then write uploads only the new bytes (no stale tail)", func() {
 		fake.DownloadStreamResults = map[int64]servicefakes.DownloadStreamResult{
 			10: {Data: []byte("ABCDEFGHIJ")},
