@@ -123,10 +123,12 @@ kdrive sync --verify
 ### share
 
 ```
-kdrive share REMOTE_PATH
+kdrive share [--revoke] REMOTE_PATH
 ```
 
 Prints the public share URL for a file under the drive root. `REMOTE_PATH` is a slash-separated path (e.g. `Photos/2024/cat.jpg`). The link is created via the `Shares.Publish` API if it does not exist yet, and printed to stdout — useful for scripts.
+
+`--revoke` deletes the public link instead. A file with no link is not an error.
 
 ```bash
 kdrive share "Photos/2024/cat.jpg"

@@ -47,3 +47,17 @@ var _ = Describe("ShareFile", func() {
 		Expect(got).To(Equal(domain.ShareInfo{}))
 	})
 })
+
+var _ = Describe("RevokeShare", func() {
+	It("revokes the link of the file", func() {
+		sharer := &servicefakes.SharesFake{}
+		Expect(usecase.NewRevokeShare(sharer).Execute(context.Background(), 99)).To(Succeed())
+		Expect(sharer.RevokeCalls).To(Equal([]int64{99}))
+	})
+
+	It("returns the error when Revoke fails", func() {
+		boom := errors.New("revoke boom")
+		sharer := &servicefakes.SharesFake{RevokeErr: boom}
+		Expect(usecase.NewRevokeShare(sharer).Execute(context.Background(), 99)).To(MatchError(boom))
+	})
+})

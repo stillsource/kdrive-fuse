@@ -43,3 +43,17 @@ func (s *SharesService) Publish(ctx context.Context, fileID int64) (domain.Share
 	}
 	return resp.Data, nil
 }
+
+// Revoke deletes the public link of fileID. A file with no link is already in
+// the wanted state, so that is not an error.
+func (s *SharesService) Revoke(ctx context.Context, fileID int64) error {
+	if err := domain.ValidateFileID(fileID); err != nil {
+		return err
+	}
+	var resp struct{}
+	err := s.client.decodeJSON(ctx, http.MethodDelete, fmt.Sprintf("/files/%d/link", fileID), nil, &resp)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
+	return err
+}

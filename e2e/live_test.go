@@ -212,6 +212,12 @@ var _ = Describe("against the real kDrive API", Label("live"), Ordered, func() {
 		out, _, code = kdrive(live, home, "share", "cli/share.txt")
 		Expect(code).To(Equal(0))
 		Expect(strings.TrimSpace(out)).To(Equal(url), "a second share reuses the link")
+
+		By("revoking the link, twice")
+		_, _, code = kdrive(live, home, "share", "--revoke", "cli/share.txt")
+		Expect(code).To(Equal(0))
+		_, _, code = kdrive(live, home, "share", "--revoke", "cli/share.txt")
+		Expect(code).To(Equal(0), "no link left is not an error")
 	})
 
 	It("reads, writes, renames and deletes through the mount", func() {
