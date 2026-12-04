@@ -3,11 +3,16 @@ package syncer
 import (
 	"io/fs"
 	"path/filepath"
+	"strings"
 )
 
 // prunedDirs are directory names skipped during a local walk: the digiKam trash
 // and the culling staging folder, neither of which is part of the archive.
 var prunedDirs = map[string]bool{".dtrash": true, "à trier": true}
+
+// partialPrefix starts the name of a file a pull is still downloading. The
+// walk skips it: a crash leaves it behind, and a push must not upload it.
+const partialPrefix = ".kdrive-partial-"
 
 // WalkLocal walks root and returns every regular file as a LocalFile with its
 // path relative to root (slash-separated), size, and mtime (Unix seconds). The
@@ -24,7 +29,7 @@ func WalkLocal(root string) ([]LocalFile, error) {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() {
+		if !d.Type().IsRegular() || strings.HasPrefix(d.Name(), partialPrefix) {
 			return nil
 		}
 		info, err := d.Info()

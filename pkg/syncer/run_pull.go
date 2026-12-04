@@ -150,7 +150,7 @@ func (e *PullExecutor) Download(ctx context.Context, rel string, remoteID int64)
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return 0, 0, err
 	}
-	tmp := dst + ".tmp"
+	tmp := filepath.Join(filepath.Dir(dst), partialPrefix+filepath.Base(dst))
 	f, err := os.Create(tmp)
 	if err != nil {
 		return 0, 0, err
