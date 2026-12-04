@@ -46,7 +46,7 @@ var _ = Describe("kdrive-fuse daemon", func() {
 		}
 	})
 
-	It("frees the mount point on SIGTERM even when the mount is busy", func() {
+	It("frees the mount point on SIGTERM when busy, and still commits the open file", func() {
 		srv := newServer()
 		srv.Seed("docs/a.txt", []byte("a"))
 		home := GinkgoT().TempDir()
@@ -54,13 +54,20 @@ var _ = Describe("kdrive-fuse daemon", func() {
 		Expect(os.Mkdir(cache, 0o700)).To(Succeed())
 		d := mount(srv, home, cache)
 
-		busy, err := os.Open(filepath.Join(d.mnt, "docs")) // like a shell sitting in the mount
+		busy, err := os.Create(filepath.Join(d.mnt, "new.txt")) // like an editor holding a file
 		Expect(err).NotTo(HaveOccurred())
-		defer busy.Close() //nolint:errcheck // test cleanup
+		_, err = busy.WriteString("precious")
+		Expect(err).NotTo(HaveOccurred())
 		Expect(d.proc.Signal(syscall.SIGTERM)).To(Succeed())
 
+		Eventually(func() bool { return mounted(d.mnt) }, 10*time.Second, 50*time.Millisecond).
+			Should(BeFalse(), "the mount point is free while the file is still open")
+		Expect(d.alive()).To(BeTrue(), "the daemon waits for the open file")
+		Expect(busy.Close()).To(Succeed())
 		Eventually(d.alive, 10*time.Second, 50*time.Millisecond).Should(BeFalse())
-		Expect(mounted(d.mnt)).To(BeFalse(), "no dead mount left behind")
+		_, content, ok := srv.Lookup("new.txt")
+		Expect(ok).To(BeTrue())
+		Expect(string(content)).To(Equal("precious"))
 	})
 
 	It("writes, edits, renames, moves and deletes through the mount", func() {

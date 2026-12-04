@@ -102,14 +102,14 @@ func main() {
 		<-sig
 		log.Info("unmounting...")
 		if err := server.Unmount(); err != nil {
-			// Busy (a shell sits in the mount, a file is open). Exiting
-			// without unmounting would leave a dead mount point, so detach it
-			// lazily: the open files fail, the path is free again.
+			// Busy (a shell sits in the mount, a file is open). Detach it
+			// lazily: the path is free again, and the open files keep working.
+			// server.Wait returns once the last one is closed, so a pending
+			// write still gets committed. systemd's stop timeout bounds the wait.
 			log.Warn("unmount failed, detaching lazily", "err", err)
 			if out, err := exec.Command("fusermount3", "-uz", mnt.Mount).CombinedOutput(); err != nil {
 				log.Error("lazy unmount failed", "err", err, "out", strings.TrimSpace(string(out)))
 			}
-			os.Exit(1)
 		}
 	}()
 
