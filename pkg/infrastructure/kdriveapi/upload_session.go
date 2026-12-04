@@ -318,7 +318,7 @@ func (s *FilesService) doSessionAttempt(ctx context.Context, build func() (*http
 		if err != nil {
 			return nil, scerr.Wrap(domain.ErrValidation, scerr.WithDetailf("build %s req: %v", op, err))
 		}
-		resp, err := s.client.uploadHTTP.Do(req)
+		resp, err := s.client.doUpload(req)
 		if err != nil {
 			lastErr = err
 			if !isRetryableError(ctx, err, false) {

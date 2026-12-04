@@ -193,7 +193,7 @@ var _ = Describe("FilesService", func() {
 			})
 			start := time.Now()
 			_, err := fx.Client.Files.Download(ctx, 7)
-			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError(ContainSubstring("stalled")))
 			Expect(time.Since(start)).To(BeNumerically("<", 2*time.Second))
 		})
 
@@ -281,6 +281,37 @@ var _ = Describe("FilesService", func() {
 			})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(gotURL).To(ContainSubstring("last_modified_at=1234567890"))
+		})
+
+		It("fails an upload whose body the server stops reading", func() {
+			fx.Client.idleTimeout = 100 * time.Millisecond
+			fx.Mux.HandleFunc("/2/drive/1234/upload", func(w http.ResponseWriter, r *http.Request) {
+				select { // never reads the body, so the socket buffers fill up
+				case <-r.Context().Done():
+				case <-time.After(5 * time.Second):
+				}
+			})
+			body := make([]byte, 15<<20) // more than the socket buffers hold
+			start := time.Now()
+			_, err := fx.Client.Files.Upload(ctx, service.UploadInput{
+				ParentID: 1, Name: "big.bin", Body: bytes.NewReader(body), Size: int64(len(body)),
+			})
+			Expect(err).To(MatchError(ContainSubstring("stalled")))
+			Expect(time.Since(start)).To(BeNumerically("<", 3*time.Second))
+		})
+
+		It("waits for a server slow to answer once it has the whole body", func() {
+			fx.Client.idleTimeout = 50 * time.Millisecond
+			fx.Mux.HandleFunc("/2/drive/1234/upload", func(w http.ResponseWriter, r *http.Request) {
+				_ = readBody(r)
+				time.Sleep(200 * time.Millisecond) // the header timeout bounds this, not the idle one
+				writeJSON(w, 200, `{"data":{"id":5,"name":"s.txt","type":"file","size":1}}`)
+			})
+			info, err := fx.Client.Files.Upload(ctx, service.UploadInput{
+				ParentID: 1, Name: "s.txt", Body: bytes.NewReader([]byte("x")), Size: 1,
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(info.ID).To(Equal(int64(5)))
 		})
 
 		It("retries a 429 then succeeds, rewinding the body each attempt", func() {

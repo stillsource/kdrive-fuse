@@ -3,6 +3,7 @@ package kdriveapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -119,32 +120,36 @@ func (s *FilesService) DownloadStream(ctx context.Context, fileID, off, length i
 	case off > 0:
 		headers = map[string]string{"Range": fmt.Sprintf("bytes=%d-", off)}
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancelCause(ctx)
 	resp, err := s.client.doRaw(ctx, s.client.stream, http.MethodGet,
 		s.client.baseURL+"/"+s.client.driveID+endpoint,
 		"", nil, headers)
 	if err != nil {
-		cancel()
+		cancel(nil)
 		return nil, err
 	}
-	var body io.ReadCloser = newIdleReader(resp.Body, s.client.idleTimeout, cancel)
+	var body io.ReadCloser = cancelOnClose{newIdleReader(ctx, resp.Body, s.client.idleTimeout, cancel), cancel}
 	if s.client.metrics != nil {
 		body = countingReadCloser{body, s.client.metrics.AddBytesDownloaded}
 	}
 	return body, nil
 }
 
-// idleReader cancels the request when its body gives no byte for d, so a
-// stalled download fails instead of blocking its reader forever.
+// errStalled is the cause of a transfer cut by an idleReader.
+var errStalled = errors.New("transfer stalled")
+
+// idleReader cancels its request when no byte goes through it for d, so a
+// stalled transfer fails instead of hanging. It stops watching at EOF.
 type idleReader struct {
 	io.ReadCloser
-	timer  *time.Timer
-	d      time.Duration
-	cancel context.CancelFunc
+	ctx   context.Context
+	timer *time.Timer
+	d     time.Duration
 }
 
-func newIdleReader(rc io.ReadCloser, d time.Duration, cancel context.CancelFunc) *idleReader {
-	return &idleReader{ReadCloser: rc, timer: time.AfterFunc(d, cancel), d: d, cancel: cancel}
+func newIdleReader(ctx context.Context, rc io.ReadCloser, d time.Duration, cancel context.CancelCauseFunc) *idleReader {
+	timer := time.AfterFunc(d, func() { cancel(errStalled) })
+	return &idleReader{ReadCloser: rc, ctx: ctx, timer: timer, d: d}
 }
 
 func (r *idleReader) Read(p []byte) (int, error) {
@@ -152,12 +157,17 @@ func (r *idleReader) Read(p []byte) (int, error) {
 	if n > 0 {
 		r.timer.Reset(r.d)
 	}
+	if err != nil {
+		r.timer.Stop()
+		err = stalledErr(r.ctx, err)
+	}
 	return n, err
 }
 
+// Close stops watching. It leaves the context alone: the transport closes a
+// request body before the response is read.
 func (r *idleReader) Close() error {
 	r.timer.Stop()
-	r.cancel()
 	return r.ReadCloser.Close()
 }
 
@@ -167,6 +177,46 @@ func modifiedOrNow(modifiedAt, now int64) int64 {
 		return modifiedAt
 	}
 	return now
+}
+
+// doUpload sends req on the upload client. ResponseHeaderTimeout only starts
+// once the body is sent, so the body goes through an idleReader: a server
+// that stops reading it fails the request instead of hanging it.
+func (c *Client) doUpload(req *http.Request) (*http.Response, error) {
+	if req.Body == nil {
+		return c.uploadHTTP.Do(req)
+	}
+	ctx, cancel := context.WithCancelCause(req.Context())
+	req = req.WithContext(ctx)
+	req.Body = newIdleReader(ctx, req.Body, c.idleTimeout, cancel)
+	resp, err := c.uploadHTTP.Do(req)
+	if err != nil {
+		err = stalledErr(ctx, err)
+		cancel(nil)
+		return nil, err
+	}
+	resp.Body = cancelOnClose{resp.Body, cancel}
+	return resp, nil
+}
+
+// cancelOnClose releases the request context of a response once it is read.
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelCauseFunc
+}
+
+func (c cancelOnClose) Close() error {
+	err := c.ReadCloser.Close()
+	c.cancel(nil)
+	return err
+}
+
+// stalledErr names the stall when an idleReader cut the request.
+func stalledErr(ctx context.Context, err error) error {
+	if errors.Is(context.Cause(ctx), errStalled) {
+		return fmt.Errorf("%w (%v)", errStalled, err)
+	}
+	return err
 }
 
 // conflictMode returns a valid kDrive upload conflict value, defaulting to
@@ -274,7 +324,7 @@ func (s *FilesService) Upload(ctx context.Context, in service.UploadInput) (doma
 		req.Header.Set("Content-Type", "application/octet-stream")
 		req.ContentLength = in.Size
 
-		resp, err := s.client.uploadHTTP.Do(req)
+		resp, err := s.client.doUpload(req)
 		if err != nil {
 			lastErr = err
 			if !isRetryableError(ctx, err, false) {
