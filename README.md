@@ -163,7 +163,7 @@ kdrive trash purge 42 --yes
 kdrive trash empty --yes
 ```
 
-**Note on endpoints:** the Infomaniak Android app lists trash on a v3 path; this client appends `/trash` to the same v2 base it uses for all other routes. Verify against the live API before relying on write operations. Read operations (`list`) are safe to run without risk.
+**Note on endpoints:** the Infomaniak Android app lists trash on a v3 path; this client appends `/trash` to the same v2 base it uses for all other routes. `list`, `restore` and `purge` are covered by the live e2e suite.
 
 ### search
 

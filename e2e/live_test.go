@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -169,6 +170,48 @@ var _ = Describe("against the real kDrive API", Label("live"), Ordered, func() {
 		Expect(os.ReadFile(filepath.Join(pulled, "dir/b.txt"))).To(Equal([]byte("bravo")))
 		Expect(os.ReadFile(filepath.Join(pulled, "big.bin"))).To(Equal(big2))
 		Expect(filepath.Join(pulled, "a.txt")).NotTo(BeAnExistingFile())
+	})
+
+	It("restores and purges from the trash, and shares a file, with the CLI", func() {
+		home := GinkgoT().TempDir()
+		local := filepath.Join(home, "local")
+		Expect(os.MkdirAll(local, 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(local, "keep.txt"), []byte("keep"), 0o644)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(local, "share.txt"), []byte("share"), 0o644)).To(Succeed())
+		_, _, code := kdrive(live, home, "sync", local, "cli")
+		Expect(code).To(Equal(0))
+		listed := func(id int64) bool {
+			out, _, code := kdrive(live, home, "trash", "list")
+			Expect(code).To(Equal(0))
+			return strings.Contains(out, fmt.Sprintf("\t%d\t", id))
+		}
+
+		// trash empty is left out: it would empty the trash of the whole drive.
+		By("restoring a deleted file")
+		id := idOf("cli/keep.txt")
+		// Purge it even if the spec fails while it sits in the trash. The
+		// error is expected when the spec already purged it.
+		DeferCleanup(func() { _ = client.Files.PurgeTrash(ctx, id) })
+		Expect(client.Files.Delete(ctx, id)).To(Succeed())
+		Expect(listed(id)).To(BeTrue())
+		_, _, code = kdrive(live, home, "trash", "restore", strconv.FormatInt(id, 10))
+		Expect(code).To(Equal(0))
+		Expect(idOf("cli/keep.txt")).To(Equal(id))
+
+		By("purging a deleted file")
+		Expect(client.Files.Delete(ctx, id)).To(Succeed())
+		_, _, code = kdrive(live, home, "trash", "purge", strconv.FormatInt(id, 10), "--yes")
+		Expect(code).To(Equal(0))
+		Expect(listed(id)).To(BeFalse())
+
+		By("sharing a file, twice")
+		out, _, code := kdrive(live, home, "share", "cli/share.txt")
+		Expect(code).To(Equal(0))
+		url := strings.TrimSpace(out)
+		Expect(url).To(HavePrefix("https://"))
+		out, _, code = kdrive(live, home, "share", "cli/share.txt")
+		Expect(code).To(Equal(0))
+		Expect(strings.TrimSpace(out)).To(Equal(url), "a second share reuses the link")
 	})
 
 	It("reads, writes, renames and deletes through the mount", func() {
