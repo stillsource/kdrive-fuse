@@ -98,6 +98,11 @@ func filterDrift(items []PullItem, localIdx map[string]LocalFile, m *manifest.Ma
 			e, tracked := m.Get(it.Rel)
 			if !tracked || lf.Size != e.Size || lf.Mtime != e.LocalMtime {
 				_, _ = fmt.Fprintf(out, "skip (local changed): %s\n", it.Rel)
+				if it.Op == PullDeleteLocal {
+					// Its remote id is in the trash now: untrack the file so
+					// the next push uploads it as a new one.
+					m.Delete(it.Rel)
+				}
 				continue
 			}
 		}

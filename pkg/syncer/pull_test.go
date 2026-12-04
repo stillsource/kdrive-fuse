@@ -143,6 +143,9 @@ var _ = Describe("Pull", func() {
 		data, err := os.ReadFile(filepath.Join(root, "a.jpg"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(data)).To(Equal("LOCAL EDIT"))
+		m, err := os.ReadFile(mpath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(m)).NotTo(ContainSubstring("a.jpg"), "untracked, so a push uploads it as new")
 	})
 
 	It("still deletes an unmodified file that was deleted remotely", func() {
