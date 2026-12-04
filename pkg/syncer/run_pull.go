@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/stillsource/kdrive-fuse/pkg/infrastructure/manifest"
 )
@@ -21,9 +22,10 @@ type Downloader interface {
 // PullActor performs the side-effecting half of a pull against the local tree.
 // It is called concurrently and must be safe for concurrent use.
 type PullActor interface {
-	// Download writes remote file remoteID to the local path rel and returns the
-	// written size and the resulting local mtime (Unix seconds).
-	Download(ctx context.Context, rel string, remoteID int64) (size, localMtime int64, err error)
+	// Download writes remote file remoteID to the local path rel, stamps it
+	// with remoteMtime when not zero, and returns the written size and the
+	// resulting local mtime (Unix seconds).
+	Download(ctx context.Context, rel string, remoteID, remoteMtime int64) (size, localMtime int64, err error)
 	// DeleteLocal removes the local file at rel.
 	DeleteLocal(rel string) error
 }
@@ -69,7 +71,7 @@ func RunPull(ctx context.Context, items []PullItem, actor PullActor, m *manifest
 				}
 				switch it.Op {
 				case PullDownload:
-					o.size, o.localMtime, o.err = actor.Download(ctx, it.Rel, it.RemoteID)
+					o.size, o.localMtime, o.err = actor.Download(ctx, it.Rel, it.RemoteID, it.RemoteMtime)
 				case PullDeleteLocal:
 					o.err = actor.DeleteLocal(it.Rel)
 				}
@@ -139,8 +141,9 @@ func NewPullExecutor(localRoot string, dl Downloader) *PullExecutor {
 }
 
 // Download streams remoteID to localRoot/rel via a temp file + rename, and
-// returns the written size and the local mtime.
-func (e *PullExecutor) Download(ctx context.Context, rel string, remoteID int64) (int64, int64, error) {
+// returns the written size and the local mtime. The file keeps the remote
+// mtime, like cp -p, so a photo tool sorts it by the right date.
+func (e *PullExecutor) Download(ctx context.Context, rel string, remoteID, remoteMtime int64) (int64, int64, error) {
 	rc, err := e.dl.DownloadStream(ctx, remoteID, 0, 0)
 	if err != nil {
 		return 0, 0, err
@@ -165,6 +168,13 @@ func (e *PullExecutor) Download(ctx context.Context, rel string, remoteID int64)
 	if err := f.Close(); err != nil {
 		_ = os.Remove(tmp)
 		return 0, 0, err
+	}
+	if remoteMtime > 0 {
+		t := time.Unix(remoteMtime, 0)
+		if err := os.Chtimes(tmp, t, t); err != nil {
+			_ = os.Remove(tmp)
+			return 0, 0, err
+		}
 	}
 	if err := os.Rename(tmp, dst); err != nil {
 		_ = os.Remove(tmp)

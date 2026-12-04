@@ -34,28 +34,31 @@ var _ = Describe("PullExecutor", func() {
 	var root string
 	BeforeEach(func() { root = GinkgoT().TempDir() })
 
-	It("downloads into the local tree and returns size + mtime", func() {
+	It("downloads into the local tree with the remote mtime, and returns size + mtime", func() {
 		dl := &fakeDownloader{content: map[int64][]byte{7: []byte("hello")}}
 		ex := syncer.NewPullExecutor(root, dl)
-		size, mtime, err := ex.Download(context.Background(), "2025/a.jpg", 7)
+		size, mtime, err := ex.Download(context.Background(), "2025/a.jpg", 7, 1_700_000_000)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(size).To(Equal(int64(5)))
-		Expect(mtime).NotTo(BeZero())
+		Expect(mtime).To(Equal(int64(1_700_000_000)))
 		data, err := os.ReadFile(filepath.Join(root, "2025", "a.jpg"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(data)).To(Equal("hello"))
+		info, err := os.Stat(filepath.Join(root, "2025", "a.jpg"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(info.ModTime().Unix()).To(Equal(int64(1_700_000_000)))
 	})
 
 	It("downloads a file whose name is near the 255-byte limit", func() {
 		name := strings.Repeat("n", 250) + ".jpg"
 		ex := syncer.NewPullExecutor(root, &fakeDownloader{content: map[int64][]byte{7: []byte("hi")}})
-		_, _, err := ex.Download(context.Background(), name, 7)
+		_, _, err := ex.Download(context.Background(), name, 7, 0)
 		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("errors when the remote content is unavailable", func() {
 		ex := syncer.NewPullExecutor(root, &fakeDownloader{content: map[int64][]byte{}})
-		_, _, err := ex.Download(context.Background(), "x.jpg", 99)
+		_, _, err := ex.Download(context.Background(), "x.jpg", 99, 0)
 		Expect(err).To(HaveOccurred())
 	})
 
@@ -82,7 +85,7 @@ type fakePullActor struct {
 	fail      map[string]bool
 }
 
-func (f *fakePullActor) Download(_ context.Context, rel string, _ int64) (int64, int64, error) {
+func (f *fakePullActor) Download(_ context.Context, rel string, _, _ int64) (int64, int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail[rel] {

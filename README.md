@@ -89,7 +89,7 @@ Mirrors a local directory tree and its kDrive copy. Both `LOCAL` and `REMOTE` ar
 - `LOCAL` — local directory (default: `~/Pictures/FUJI/112_FUJI`)
 - `REMOTE` — path under the drive root (default: `Rémanence`)
 
-By default the sync pushes (local → remote). Add `--pull` to mirror the other way.
+By default the sync pushes (local → remote). Add `--pull` to mirror the other way. A pulled file keeps the remote modification time.
 
 ```bash
 # Push local → remote (default):
