@@ -37,7 +37,8 @@ Flags:
   --dry-run     classify and print the plan; change nothing
   --no-delete   never delete on the destination
   --force       override the deletion guard, the push remote-drift guard, and (on pull) the local-drift guard
-  --delete-threshold F  refuse to delete more than fraction F of the baseline (default 0.20)
+  --delete-threshold F  refuse to delete more than fraction F of the baseline (default 0.20);
+                1 allows any deletion and, unlike --force, keeps the drift guards
   --assume-new  (push only) skip the first-run bootstrap; treat every local file as new
   --refresh     (push only) re-bootstrap the manifest from a fresh remote index
   --detect-moves  treat a delete+add of a same-size, same-mtime file as a server-side move instead of a re-upload (heuristic; off by default)
