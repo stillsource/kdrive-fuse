@@ -13,6 +13,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/stillsource/kdrive-fuse/pkg/domain"
+	"github.com/stillsource/kdrive-fuse/pkg/infrastructure/manifest"
 	"github.com/stillsource/kdrive-fuse/pkg/syncer"
 )
 
@@ -80,6 +81,23 @@ var _ = Describe("Pull", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(m)).NotTo(ContainSubstring("x.jpg"))
 		Expect(string(m)).NotTo(ContainSubstring("y.jpg"))
+	})
+
+	It("ignores manifest entries under a skipped folder, left by an older sync", func() {
+		rem.folders[1] = append(rem.folders[1], domain.FileInfo{ID: 30, Name: "à trier", Type: domain.FileTypeDir})
+		rem.folders[30] = []domain.FileInfo{{ID: 31, Name: "y.jpg", Type: domain.FileTypeFile, Size: 1, LastModifiedAt: 100}}
+		Expect(os.MkdirAll(filepath.Join(root, "à trier"), 0o755)).To(Succeed())
+		y := filepath.Join(root, "à trier", "y.jpg")
+		Expect(os.WriteFile(y, []byte("y"), 0o644)).To(Succeed())
+		old := manifest.New()
+		old.Set("à trier/y.jpg", manifest.Entry{Size: 1, RemoteID: 31, RemoteMtime: 100})
+		Expect(old.Save(mpath)).To(Succeed())
+
+		o := opts()
+		o.DeleteThreshold = 1
+		_, err := syncer.Pull(context.Background(), o, rem, 1, mpath, &strings.Builder{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(y).To(BeAnExistingFile())
 	})
 
 	It("is a no-op on a second identical pull", func() {

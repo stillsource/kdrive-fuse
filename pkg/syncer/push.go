@@ -54,7 +54,7 @@ func Push(ctx context.Context, opts PushOptions, files FilesPort, rootID int64, 
 	if err != nil {
 		return Result{}, fmt.Errorf("walk %s: %w", opts.LocalRoot, err)
 	}
-	m, err := manifest.Load(manifestPath)
+	m, err := loadManifest(manifestPath)
 	if err != nil {
 		return Result{}, err
 	}

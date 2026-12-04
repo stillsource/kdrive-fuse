@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/stillsource/kdrive-fuse/pkg/infrastructure/manifest"
 	"github.com/stillsource/kdrive-fuse/pkg/infrastructure/remoteindex"
 )
 
@@ -56,6 +57,17 @@ func WalkLocal(root string) ([]LocalFile, error) {
 	return files, nil
 }
 
+// pruned reports whether rel lies under one of prunedDirs.
+func pruned(rel string) bool {
+	dirs := strings.Split(rel, "/")
+	for _, d := range dirs[:len(dirs)-1] {
+		if prunedDirs[d] {
+			return true
+		}
+	}
+	return false
+}
+
 // buildIndex is remoteindex.Build without the files under prunedDirs. Both
 // sides must skip the same folders: a pulled file the local walk then ignores
 // would look deleted locally, and the next push would delete it on kDrive.
@@ -65,13 +77,29 @@ func buildIndex(ctx context.Context, l remoteindex.Lister, rootID int64) (map[st
 		return nil, err
 	}
 	for rel := range idx {
-		dirs := strings.Split(rel, "/")
-		for _, d := range dirs[:len(dirs)-1] {
-			if prunedDirs[d] {
-				delete(idx, rel)
-				break
-			}
+		if pruned(rel) {
+			delete(idx, rel)
 		}
 	}
 	return idx, nil
+}
+
+// loadManifest is manifest.Load without the entries under prunedDirs, which a
+// sync before they were skipped on the remote side may have recorded. Kept,
+// they would plan a delete of files neither side looks at anymore.
+func loadManifest(path string) (*manifest.Manifest, error) {
+	m, err := manifest.Load(path)
+	if err != nil {
+		return nil, err
+	}
+	var stale []string
+	m.Range(func(rel string, _ manifest.Entry) {
+		if pruned(rel) {
+			stale = append(stale, rel)
+		}
+	})
+	for _, rel := range stale {
+		m.Delete(rel)
+	}
+	return m, nil
 }

@@ -44,7 +44,7 @@ func TwoWay(ctx context.Context, opts TwoWayOptions, files Remote, rootID int64,
 	if err != nil {
 		return TwoWayResult{}, fmt.Errorf("remote index: %w", err)
 	}
-	m, err := manifest.Load(manifestPath)
+	m, err := loadManifest(manifestPath)
 	if err != nil {
 		return TwoWayResult{}, err
 	}

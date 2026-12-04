@@ -45,7 +45,7 @@ func Pull(ctx context.Context, opts PullOptions, files PullPort, rootID int64, m
 	if err != nil {
 		return PullResult{}, fmt.Errorf("remote index: %w", err)
 	}
-	m, err := manifest.Load(manifestPath)
+	m, err := loadManifest(manifestPath)
 	if err != nil {
 		return PullResult{}, err
 	}
