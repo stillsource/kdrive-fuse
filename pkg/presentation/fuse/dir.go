@@ -156,6 +156,9 @@ func (d *DirNode) Create(ctx context.Context, name string, _ uint32, _ uint32, o
 		slog.Error("create tempfile", "err", err)
 		return nil, nil, 0, syscall.EIO
 	}
+	// Linked like in Open, so an ftruncate before close reaches the buffer.
+	wh.node = node
+	node.wh = wh
 
 	out.Mode = 0o644 | syscall.S_IFREG
 	out.SetAttrTimeout(30 * time.Second)

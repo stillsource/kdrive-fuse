@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -312,6 +313,24 @@ var _ = Describe("DirNode via FUSE mount — mutating paths", func() {
 		Expect(fx.Fake.GetUploadCalls()).To(HaveLen(1))
 		Expect(fx.Fake.GetUploadCalls()[0].ParentID).To(Equal(int64(1)))
 		Expect(fx.Fake.GetUploadCalls()[0].ExistingFileID).To(Equal(int64(0)))
+	})
+
+	It("applies an ftruncate to a file being created", func() {
+		fake := baseFake()
+		var got atomic.Value
+		fake.UploadStub = func(_ context.Context, in service.UploadInput) (domain.FileInfo, error) {
+			data, _ := io.ReadAll(in.Body)
+			got.Store(string(data))
+			return domain.FileInfo{ID: 51, Name: in.Name, Size: in.Size, Type: domain.FileTypeFile}, nil
+		}
+		fx := newMountFixture(fake)
+		f, err := os.Create(filepath.Join(fx.Dir, "cut.txt"))
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.WriteString("hello world")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.Truncate(5)).To(Succeed())
+		Expect(f.Close()).To(Succeed())
+		Expect(got.Load()).To(Equal("hello"))
 	})
 
 	It("Create (new file) commits UploadInput with Conflict 'rename'", func() {
