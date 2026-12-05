@@ -350,7 +350,7 @@ var _ = Describe("TwoWay", func() {
 
 	// D: first-run divergence → conflict (not silent push)
 	It("first-run with same path but different sizes surfaces a conflict, not a push", func() {
-		// Empty manifest — adoptSameSize leaves differing-size file unseeded.
+		// Empty manifest: adoptSameSize leaves differing-size file unseeded.
 		m := manifest.New()
 		saveManifest(m, mpath)
 
