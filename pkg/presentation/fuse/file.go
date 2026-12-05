@@ -113,9 +113,12 @@ func (f *FileNode) Setattr(ctx context.Context, _ fs.FileHandle, in *fuse.SetAtt
 	}
 	f.mu.Lock()
 	wh := f.wh
-	cur := f.info
 	f.mu.Unlock()
-	if mt, ok := in.GetMTime(); ok && (wh != nil && wh.holdMtime(mt.Unix()) || cur.ID == 0) {
+	mt, ok := in.GetMTime()
+	held := ok && wh != nil && wh.holdMtime(mt.Unix())
+	// Read after holdMtime: a commit in between gives a new file its id.
+	cur := f.getInfo()
+	if held || ok && cur.ID == 0 {
 		// A write not uploaded yet (cp -p sets the time before close): the
 		// upload carries the time, a SetMtime now would be overwritten by it.
 		// A new file never written has no remote file to stamp at all.
