@@ -65,7 +65,7 @@ func (d *DirNode) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 	files, err := d.list(ctx)
 	if err != nil {
 		slog.Warn("readdir failed", "folder", d.folderID, "err", err)
-		return nil, syscall.EIO
+		return nil, toErrno(err)
 	}
 	entries := make([]fuse.DirEntry, 0, len(files))
 	for _, f := range files {
@@ -86,7 +86,7 @@ func (d *DirNode) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 func (d *DirNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
 	files, err := d.list(ctx)
 	if err != nil {
-		return nil, syscall.EIO
+		return nil, toErrno(err)
 	}
 	for _, f := range files {
 		if f.Name != name {
@@ -100,11 +100,19 @@ func (d *DirNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (
 			node := &DirNode{kdfs: d.kdfs, folderID: f.ID}
 			return d.NewInode(ctx, node, fs.StableAttr{Mode: syscall.S_IFDIR, Ino: uint64(f.ID)}), 0
 		}
-		out.Mode = 0o644 | syscall.S_IFREG
-		out.Size = uint64(f.Size)
-		out.Mtime = uint64(f.LastModifiedAt)
-		out.Ctime = uint64(f.CreatedAt)
+		// The kernel may still hold this file's inode: go-fuse would keep its
+		// old node and drop a new one, so refresh the node it holds.
+		// shortcut: found by name only; a file renamed remotely keeps its old
+		// metadata until the kernel forgets the inode.
+		if ch := d.GetChild(name); ch != nil && ch.StableAttr().Ino == uint64(f.ID) {
+			if cur, ok := ch.Operations().(*FileNode); ok {
+				cur.refresh(f)
+				cur.fillAttr(cur.getInfo(), &out.Attr)
+				return ch, 0
+			}
+		}
 		node := &FileNode{kdfs: d.kdfs, info: f}
+		node.fillAttr(f, &out.Attr)
 		return d.NewInode(ctx, node, fs.StableAttr{Mode: syscall.S_IFREG, Ino: uint64(f.ID)}), 0
 	}
 	return nil, syscall.ENOENT
@@ -118,7 +126,7 @@ func (d *DirNode) Mkdir(ctx context.Context, name string, _ uint32, out *fuse.En
 	info, err := d.kdfs.MakeDir.Execute(ctx, d.folderID, name)
 	if err != nil {
 		slog.Warn("mkdir failed", "parent", d.folderID, "name", name, "err", err)
-		return nil, syscall.EIO
+		return nil, toErrno(err)
 	}
 
 	out.Mode = 0o755 | syscall.S_IFDIR
@@ -150,7 +158,7 @@ func (d *DirNode) Create(ctx context.Context, name string, _ uint32, _ uint32, o
 
 	wh, err := newWriteHandle(d.kdfs.TempDir, d.kdfs.SeedContent, d.kdfs.CommitWrite, d.folderID, 0, name, func(info domain.FileInfo) {
 		// CommitWrite already invalidates the parent listing; only patch the node.
-		node.info = info
+		node.setInfo(info)
 	})
 	if err != nil {
 		slog.Error("create tempfile", "err", err)
@@ -186,7 +194,7 @@ func (d *DirNode) Rmdir(ctx context.Context, name string) syscall.Errno {
 func (d *DirNode) removeChild(ctx context.Context, name string, wantDir bool) syscall.Errno {
 	files, err := d.list(ctx)
 	if err != nil {
-		return syscall.EIO
+		return toErrno(err)
 	}
 	for _, f := range files {
 		if f.Name != name {
@@ -200,7 +208,7 @@ func (d *DirNode) removeChild(ctx context.Context, name string, wantDir bool) sy
 		}
 		if err := d.kdfs.DeleteEntry.Execute(ctx, f.ID, d.folderID); err != nil {
 			slog.Warn("delete failed", "file", f.ID, "err", err)
-			return syscall.EIO
+			return toErrno(err)
 		}
 		return 0
 	}
@@ -216,7 +224,7 @@ func (d *DirNode) Rename(ctx context.Context, name string, newParent fs.InodeEmb
 	}
 	files, err := d.list(ctx)
 	if err != nil {
-		return syscall.EIO
+		return toErrno(err)
 	}
 	var src domain.FileInfo
 	for _, f := range files {
@@ -243,7 +251,7 @@ func (d *DirNode) Rename(ctx context.Context, name string, newParent fs.InodeEmb
 
 	if err := d.kdfs.RenameEntry.Execute(ctx, src.ID, d.folderID, target.folderID, name, newName); err != nil {
 		slog.Warn("rename failed", "file", src.ID, "dest", target.folderID, "newName", newName, "err", err)
-		return syscall.EIO
+		return toErrno(err)
 	}
 	return 0
 }
@@ -259,7 +267,7 @@ const renameNoReplace = 0x1
 func (d *DirNode) dropRenameTarget(ctx context.Context, src domain.FileInfo, srcDir int64, newName string, noReplace bool) syscall.Errno {
 	files, err := d.list(ctx)
 	if err != nil {
-		return syscall.EIO
+		return toErrno(err)
 	}
 	moving := srcDir != d.folderID
 	var dst domain.FileInfo
@@ -287,7 +295,7 @@ func (d *DirNode) dropRenameTarget(ctx context.Context, src domain.FileInfo, src
 	if dst.IsDir() {
 		kids, err := d.kdfs.ListDir.Execute(ctx, dst.ID)
 		if err != nil {
-			return syscall.EIO
+			return toErrno(err)
 		}
 		if len(kids) > 0 {
 			return syscall.ENOTEMPTY
@@ -295,7 +303,7 @@ func (d *DirNode) dropRenameTarget(ctx context.Context, src domain.FileInfo, src
 	}
 	if err := d.kdfs.DeleteEntry.Execute(ctx, dst.ID, d.folderID); err != nil {
 		slog.Warn("rename: delete target failed", "file", dst.ID, "err", err)
-		return syscall.EIO
+		return toErrno(err)
 	}
 	return 0
 }

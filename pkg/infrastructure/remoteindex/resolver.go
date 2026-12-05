@@ -2,6 +2,7 @@ package remoteindex
 
 import (
 	"context"
+	"errors"
 	"path"
 	"strings"
 	"sync"
@@ -90,20 +91,38 @@ func (r *Resolver) resolve(ctx context.Context, clean string) (int64, error) {
 		return 0, err
 	}
 	name := path.Base(clean)
-	children, err := r.lister.List(ctx, parentID)
-	if err != nil {
-		return 0, err
-	}
-	for _, c := range children {
-		if c.IsDir() && c.Name == name {
-			r.cache[clean] = c.ID
-			return c.ID, nil
+	if id, ok, err := r.findDir(ctx, parentID, name); err != nil || ok {
+		if ok {
+			r.cache[clean] = id
 		}
+		return id, err
 	}
 	info, err := r.mkdir.Mkdir(ctx, parentID, name)
+	if errors.Is(err, domain.ErrConflict) {
+		// The folder exists after all: a retried mkdir whose first try
+		// succeeded, or another client. Use it.
+		if id, ok, ferr := r.findDir(ctx, parentID, name); ferr == nil && ok {
+			r.cache[clean] = id
+			return id, nil
+		}
+	}
 	if err != nil {
 		return 0, err
 	}
 	r.cache[clean] = info.ID
 	return info.ID, nil
+}
+
+// findDir looks up the folder name in parentID.
+func (r *Resolver) findDir(ctx context.Context, parentID int64, name string) (int64, bool, error) {
+	children, err := r.lister.List(ctx, parentID)
+	if err != nil {
+		return 0, false, err
+	}
+	for _, c := range children {
+		if c.IsDir() && c.Name == name {
+			return c.ID, true, nil
+		}
+	}
+	return 0, false, nil
 }

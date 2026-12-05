@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/stillsource/kdrive-fuse/pkg/service"
@@ -32,6 +34,7 @@ type DiskCache struct {
 	obs     cacheObserver
 	locks   sync.Map // fileID → *sync.Mutex
 	evictMu sync.Mutex
+	lock    *os.File // holds the flock on dir; see lockDir
 }
 
 // NewDiskCache creates/uses dir to store cached file bodies, capped at maxBytes.
@@ -51,8 +54,35 @@ func NewDiskCache(dir string, maxBytes int64, files service.FileReader, obs cach
 			return nil, fmt.Errorf("disk cache chmod: %w", err)
 		}
 	}
-	return &DiskCache{dir: dir, maxB: maxBytes, files: files, obs: obs}, nil
+	lock, err := lockDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	// Partial downloads of a crashed daemon are never evicted: drop them.
+	// The lock makes sure no other process is downloading into dir.
+	stale, _ := filepath.Glob(filepath.Join(dir, "*_*"+tmpSuffix))
+	for _, p := range stale {
+		_ = os.Remove(p)
+	}
+	return &DiskCache{dir: dir, maxB: maxBytes, files: files, obs: obs, lock: lock}, nil
 }
+
+// lockDir takes an exclusive lock on dir for the life of the process, so two
+// daemons can't share a cache: each would evict or clean up the other's files.
+func lockDir(dir string) (*os.File, error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, fmt.Errorf("disk cache lock: %w", err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("disk cache %s is in use by another kdrive-fuse: %w", dir, err)
+	}
+	return f, nil
+}
+
+// tmpSuffix marks a download in progress.
+const tmpSuffix = ".tmp"
 
 func (c *DiskCache) path(fileID, mtime int64) string {
 	return filepath.Join(c.dir, fmt.Sprintf("%d_%d", fileID, mtime))
@@ -108,7 +138,7 @@ func (c *DiskCache) Open(ctx context.Context, fileID, mtime, size int64) (*os.Fi
 		c.obs.CacheMiss()
 	}
 
-	tmp := p + ".tmp"
+	tmp := p + tmpSuffix
 	_ = os.Remove(tmp) // stale temp file from a crash: O_EXCL needs a fresh one
 	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -161,6 +191,9 @@ func (c *DiskCache) evictIfNeeded(need int64) error {
 			continue
 		}
 		total += info.Size()
+		if strings.HasSuffix(e.Name(), tmpSuffix) {
+			continue // a download in progress: counted, never evicted
+		}
 		items = append(items, fi{
 			path:  filepath.Join(c.dir, e.Name()),
 			size:  info.Size(),

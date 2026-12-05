@@ -42,4 +42,15 @@ var _ = Describe("DirCache", func() {
 		_, ok := c.Get(1)
 		Expect(ok).To(BeFalse())
 	})
+
+	It("drops expired entries, so a daemon that runs for weeks does not keep every listing", func() {
+		for id := range int64(100) {
+			c.Set(id, sample)
+		}
+		time.Sleep(60 * time.Millisecond)
+		c.Set(1000, sample)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		Expect(c.entries).To(HaveLen(1))
+	})
 })

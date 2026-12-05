@@ -35,9 +35,15 @@ type mountFixture struct {
 	Fake  *servicefakes.FilesFake
 	KDFS  *KDriveFS
 	Srv   *fuse.Server
+	Root  *DirNode
 }
 
 func newMountFixture(fake *servicefakes.FilesFake) *mountFixture {
+	return newMountFixtureTTL(fake, time.Minute)
+}
+
+// newMountFixtureTTL is newMountFixture with a chosen listing-cache TTL.
+func newMountFixtureTTL(fake *servicefakes.FilesFake, listTTL time.Duration) *mountFixture {
 	tmp := GinkgoT().TempDir()
 	mnt := filepath.Join(tmp, "mnt")
 	Expect(os.Mkdir(mnt, 0o755)).To(Succeed())
@@ -45,7 +51,7 @@ func newMountFixture(fake *servicefakes.FilesFake) *mountFixture {
 
 	disk, err := contentcache.NewDiskCache(cache, 1<<20, fake, nil)
 	Expect(err).NotTo(HaveOccurred())
-	kdfs := NewKDriveFS(fake, time.Minute, disk, false)
+	kdfs := NewKDriveFS(fake, listTTL, disk, false)
 	root := NewRootDirNode(kdfs, 1)
 
 	ttl := 50 * time.Millisecond
@@ -59,7 +65,7 @@ func newMountFixture(fake *servicefakes.FilesFake) *mountFixture {
 
 	DeferCleanup(func() { _ = srv.Unmount() })
 
-	return &mountFixture{Dir: mnt, Cache: cache, Fake: fake, KDFS: kdfs, Srv: srv}
+	return &mountFixture{Dir: mnt, Cache: cache, Fake: fake, KDFS: kdfs, Srv: srv, Root: root}
 }
 
 // baseFake returns a fake pre-populated with the test directory layout:
@@ -145,6 +151,40 @@ var _ = Describe("DirNode via FUSE mount — read paths", func() {
 	})
 })
 
+var _ = Describe("FileNode via FUSE mount — remote changes", func() {
+	It("serves the new content after the file changed remotely, while the kernel keeps the inode", func() {
+		type version struct {
+			info domain.FileInfo
+			data []byte
+		}
+		var cur atomic.Pointer[version]
+		cur.Store(&version{domain.FileInfo{ID: 10, Name: "a.txt", Type: domain.FileTypeFile, Size: 3, LastModifiedAt: 100}, []byte("old")})
+		fake := &servicefakes.FilesFake{
+			ListStub: func(context.Context, int64) ([]domain.FileInfo, error) {
+				return []domain.FileInfo{cur.Load().info}, nil
+			},
+			DownloadStreamStub: func(context.Context, int64, int64, int64) (io.ReadCloser, error) {
+				return io.NopCloser(bytes.NewReader(cur.Load().data)), nil
+			},
+		}
+		m := newMountFixtureTTL(fake, 10*time.Millisecond)
+		p := filepath.Join(m.Dir, "a.txt")
+
+		held, err := os.Open(p) // keeps the inode alive in the kernel
+		Expect(err).NotTo(HaveOccurred())
+		defer held.Close() //nolint:errcheck // test cleanup
+		Expect(os.ReadFile(p)).To(Equal([]byte("old")))
+
+		cur.Store(&version{domain.FileInfo{ID: 10, Name: "a.txt", Type: domain.FileTypeFile, Size: 9, LastModifiedAt: 200}, []byte("new bytes")})
+		time.Sleep(20 * time.Millisecond) // past the listing-cache TTL
+		// Stands for the 30 s entry timeout running out: the next access
+		// sends a new LOOKUP for an inode the kernel still holds.
+		Expect(m.Root.NotifyEntry("a.txt")).To(BeZero())
+		Eventually(func() ([]byte, error) { return os.ReadFile(p) }, 2*time.Second, 20*time.Millisecond).
+			Should(Equal([]byte("new bytes")))
+	})
+})
+
 var _ = Describe("DirNode via FUSE mount — mutating paths", func() {
 	It("Mkdir creates a directory", func() {
 		fake := baseFake()
@@ -154,6 +194,16 @@ var _ = Describe("DirNode via FUSE mount — mutating paths", func() {
 		fx := newMountFixture(fake)
 		Expect(os.Mkdir(filepath.Join(fx.Dir, "newdir"), 0o755)).To(Succeed())
 		Expect(fx.Fake.GetMkdirCalls()).To(HaveLen(1))
+	})
+
+	It("Mkdir on a name the remote already holds fails with EEXIST, not EIO", func() {
+		fake := baseFake()
+		fake.MkdirResults = map[string]servicefakes.MkdirResult{
+			"1/taken": {Err: domain.ErrConflict},
+		}
+		fx := newMountFixture(fake)
+		err := os.Mkdir(filepath.Join(fx.Dir, "taken"), 0o755)
+		Expect(errors.Is(err, syscall.EEXIST)).To(BeTrue(), "got %v", err)
 	})
 
 	It("Unlink deletes a file", func() {

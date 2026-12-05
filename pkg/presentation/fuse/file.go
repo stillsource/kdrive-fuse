@@ -23,10 +23,42 @@ import (
 type FileNode struct {
 	fs.Inode
 	kdfs *KDriveFS
-	info domain.FileInfo
 
-	mu sync.Mutex
-	wh *writeHandle // active write handle, so a late Setattr(size) can truncate it
+	mu   sync.Mutex
+	info domain.FileInfo // read and written by concurrent kernel requests
+	wh   *writeHandle    // active write handle, so a late Setattr(size) can truncate it
+}
+
+func (f *FileNode) getInfo() domain.FileInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.info
+}
+
+func (f *FileNode) setInfo(info domain.FileInfo) {
+	f.mu.Lock()
+	f.info = info
+	f.mu.Unlock()
+}
+
+// refresh replaces the metadata with a fresh listing. The kernel can keep an
+// inode for weeks, so without it a read serves old content. A node being
+// written keeps its own metadata: the listing doesn't know the local edit yet.
+func (f *FileNode) refresh(info domain.FileInfo) {
+	f.mu.Lock()
+	if f.wh == nil {
+		f.info = info
+	}
+	f.mu.Unlock()
+}
+
+// fillAttr writes the attributes of info to out.
+func (f *FileNode) fillAttr(info domain.FileInfo, out *fuse.Attr) {
+	out.Mode = 0o644 | syscall.S_IFREG
+	out.Size = uint64(info.Size)
+	out.Mtime = uint64(info.LastModifiedAt)
+	out.Ctime = uint64(info.CreatedAt)
+	f.kdfs.applyOwner(out)
 }
 
 var _ fs.NodeGetattrer = (*FileNode)(nil)
@@ -37,11 +69,7 @@ var _ fs.NodeListxattrer = (*FileNode)(nil)
 
 // Getattr returns file attributes.
 func (f *FileNode) Getattr(_ context.Context, _ fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
-	out.Mode = 0o644 | syscall.S_IFREG
-	out.Size = uint64(f.info.Size)
-	out.Mtime = uint64(f.info.LastModifiedAt)
-	out.Ctime = uint64(f.info.CreatedAt)
-	f.kdfs.applyOwner(&out.Attr)
+	f.fillAttr(f.getInfo(), &out.Attr)
 	out.SetTimeout(30 * time.Second)
 	return 0
 }
@@ -50,13 +78,13 @@ func (f *FileNode) Getattr(_ context.Context, _ fs.FileHandle, out *fuse.AttrOut
 // size-probe protocol: a zero-length dest returns the size; a too-small dest
 // returns ERANGE; an unknown attribute returns ENODATA.
 func (f *FileNode) Getxattr(_ context.Context, attr string, dest []byte) (uint32, syscall.Errno) {
-	return getXattrValue(kdriveXattrs(f.info), attr, dest)
+	return getXattrValue(kdriveXattrs(f.getInfo()), attr, dest)
 }
 
 // Listxattr returns the NUL-separated list of attribute names, following the
 // same size-probe protocol as Getxattr.
 func (f *FileNode) Listxattr(_ context.Context, dest []byte) (uint32, syscall.Errno) {
-	return listXattrNames(kdriveXattrs(f.info), dest)
+	return listXattrNames(kdriveXattrs(f.getInfo()), dest)
 }
 
 // Setattr accepts size/time updates. Truncate updates the working file if one
@@ -72,11 +100,11 @@ func (f *FileNode) Setattr(ctx context.Context, _ fs.FileHandle, in *fuse.SetAtt
 		}
 	}
 	if size, ok := in.GetSize(); ok {
-		f.info.Size = int64(size)
 		// The kernel delivers O_TRUNC as a path-based Setattr (no file handle)
 		// that can arrive *after* Open. Propagate the truncate to the active
 		// write handle so a short rewrite doesn't keep a stale tail.
 		f.mu.Lock()
+		f.info.Size = int64(size)
 		wh := f.wh
 		f.mu.Unlock()
 		if wh != nil {
@@ -86,39 +114,43 @@ func (f *FileNode) Setattr(ctx context.Context, _ fs.FileHandle, in *fuse.SetAtt
 	f.mu.Lock()
 	wh := f.wh
 	f.mu.Unlock()
-	if mt, ok := in.GetMTime(); ok && (wh != nil && wh.holdMtime(mt.Unix()) || f.info.ID == 0) {
+	mt, ok := in.GetMTime()
+	held := ok && wh != nil && wh.holdMtime(mt.Unix())
+	// Read after holdMtime: a commit in between gives a new file its id.
+	cur := f.getInfo()
+	if held || ok && cur.ID == 0 {
 		// A write not uploaded yet (cp -p sets the time before close): the
 		// upload carries the time, a SetMtime now would be overwritten by it.
 		// A new file never written has no remote file to stamp at all.
+		f.mu.Lock()
 		f.info.LastModifiedAt = mt.Unix()
+		f.mu.Unlock()
 	} else if ok {
 		_, parent := f.EmbeddedInode().Parent()
 		if parent == nil {
-			slog.Error("setattr mtime: no parent", "name", f.info.Name)
+			slog.Error("setattr mtime: no parent", "name", cur.Name)
 			return syscall.EIO
 		}
 		pDir, ok := parent.Operations().(*DirNode)
 		if !ok {
-			slog.Error("setattr mtime: parent not DirNode", "name", f.info.Name)
+			slog.Error("setattr mtime: parent not DirNode", "name", cur.Name)
 			return syscall.EIO
 		}
-		info, err := f.kdfs.SetMtime.Execute(ctx, f.info.ID, mt.Unix(), pDir.folderID)
+		info, err := f.kdfs.SetMtime.Execute(ctx, cur.ID, mt.Unix(), pDir.folderID)
 		if err != nil {
 			slog.Error("setattr mtime: SetModifiedAt failed",
-				"name", f.info.Name,
-				"id", f.info.ID,
+				"name", cur.Name,
+				"id", cur.ID,
 				"mtime", mt.Unix(),
 				"err", err,
 			)
-			return syscall.EIO
+			return toErrno(err)
 		}
+		f.mu.Lock()
 		f.info.LastModifiedAt = info.LastModifiedAt
+		f.mu.Unlock()
 	}
-	out.Mode = 0o644 | syscall.S_IFREG
-	out.Size = uint64(f.info.Size)
-	out.Mtime = uint64(f.info.LastModifiedAt)
-	out.Ctime = uint64(f.info.CreatedAt)
-	f.kdfs.applyOwner(&out.Attr)
+	f.fillAttr(f.getInfo(), &out.Attr)
 	out.SetTimeout(30 * time.Second)
 	return 0
 }
@@ -131,25 +163,26 @@ func (f *FileNode) Open(_ context.Context, flags uint32) (fs.FileHandle, uint32,
 		return nil, 0, syscall.EROFS
 	}
 	truncate := flags&syscall.O_TRUNC != 0
+	info := f.getInfo()
 
 	if !writable {
-		return &readHandle{kdfs: f.kdfs, info: f.info}, fuse.FOPEN_KEEP_CACHE, 0
+		return &readHandle{kdfs: f.kdfs, info: info}, fuse.FOPEN_KEEP_CACHE, 0
 	}
 
 	_, parent := f.EmbeddedInode().Parent()
 	if parent == nil {
-		slog.Error("open writable: no parent", "name", f.info.Name)
+		slog.Error("open writable: no parent", "name", info.Name)
 		return nil, 0, syscall.EIO
 	}
 	pDir, ok := parent.Operations().(*DirNode)
 	if !ok {
-		slog.Error("open writable: parent not DirNode", "name", f.info.Name)
+		slog.Error("open writable: parent not DirNode", "name", info.Name)
 		return nil, 0, syscall.EIO
 	}
 
-	wh, err := newWriteHandle(f.kdfs.TempDir, f.kdfs.SeedContent, f.kdfs.CommitWrite, pDir.folderID, f.info.ID, f.info.Name, func(info domain.FileInfo) {
+	wh, err := newWriteHandle(f.kdfs.TempDir, f.kdfs.SeedContent, f.kdfs.CommitWrite, pDir.folderID, info.ID, info.Name, func(info domain.FileInfo) {
 		// CommitWrite already invalidates the parent listing; only patch the node.
-		f.info = info
+		f.setInfo(info)
 	})
 	if err != nil {
 		return nil, 0, syscall.EIO
@@ -159,7 +192,7 @@ func (f *FileNode) Open(_ context.Context, flags uint32) (fs.FileHandle, uint32,
 	// kernel sends around Open (so it may be absent from these flags); a zero
 	// size means the file is empty or already truncated. In both cases the
 	// working file must start empty — seeding is deferred to the first Write.
-	wh.truncated = truncate || f.info.Size == 0
+	wh.truncated = truncate || info.Size == 0
 	f.mu.Lock()
 	f.wh = wh
 	f.mu.Unlock()
@@ -197,7 +230,7 @@ func (h *readHandle) ensureOpen(ctx context.Context) syscall.Errno {
 	if err != nil {
 		slog.Warn("disk cache open", "id", h.info.ID, "err", err)
 		h.openErr = err
-		return syscall.EIO
+		return toErrno(err)
 	}
 	h.file = f
 	return 0
@@ -348,7 +381,7 @@ func (h *writeHandle) seedLocked(ctx context.Context) syscall.Errno {
 	rc, err := h.seed.Execute(ctx, h.existingFileID)
 	if err != nil {
 		slog.Error("seed download", "id", h.existingFileID, "err", err)
-		return syscall.EIO
+		return toErrno(err)
 	}
 	defer rc.Close() //nolint:errcheck // cleanup only
 	if _, err := io.Copy(h.tmp, rc); err != nil {
@@ -414,7 +447,7 @@ func (h *writeHandle) commitLocked(ctx context.Context) syscall.Errno {
 			"size", stat.Size(),
 			"err", err,
 		)
-		return syscall.EIO
+		return toErrno(err)
 	}
 	h.uploaded = true
 	// A later commit edits the file just created instead of adding "name (1)".

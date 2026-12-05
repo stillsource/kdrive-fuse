@@ -119,6 +119,7 @@ pkg/presentation/fuse/          FUSE presentation layer — kernel-driven node/h
 ├── file.go                     FileNode + readHandle (disk-cached) + writeHandle (tempfile + commit-on-close)
 │                               FileNode also implements fs.NodeGetxattrer + fs.NodeListxattrer, exposing
 │                               user.kdrive.{id,created_at,mime_type} as read-only extended attributes.
+├── errno.go                    toErrno — maps the domain sentinels to errnos (ENOENT, EEXIST, EACCES...), EIO otherwise
 └── xattr.go                    Pure helpers: kdriveXattrs / getXattrValue / listXattrNames
 pkg/presentation/cli/           CLI presentation layer — subcommand dispatcher + sync + share commands
 ├── root.go                     Run(args, version, stdout, stderr) — dispatches --help/--version/sync/share
@@ -233,7 +234,7 @@ kDrive has no POSIX ownership. Every node stamps the mounting user's uid/gid (`K
 
 ## Inode numbering
 
-kDrive file/folder IDs are used directly as FUSE inode numbers (`uint64(f.ID)`). Stable across restarts.
+kDrive file/folder IDs are used directly as FUSE inode numbers (`uint64(f.ID)`). Stable across restarts. The kernel can keep an inode for weeks, so `Lookup` refreshes the metadata of the `FileNode` it still holds (unless a write is in progress); otherwise reads would serve the old content.
 
 Exception: `Create` uses a temporary inode (top bit set, plus a counter, so it never matches a kDrive id or another new file) until the first `Flush` completes. A `touch` on that file before its upload is sent with the upload; with no write yet, it only records the time locally. The `FileNode.info` is patched with the real ID via the upload callback, so subsequent `Open(O_WRONLY)` enters edit mode correctly.
 
