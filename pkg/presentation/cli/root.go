@@ -18,7 +18,7 @@ Commands:
   sync    mirror a local tree and its kDrive copy (push/pull)
   share   print the public share URL for a file (kdrive share REMOTE_PATH)
   trash   browse and manage the kDrive trash (list/restore/purge/empty)
-  search  full-text search across the drive (kdrive search QUERY...)
+  search  find files by name across the drive (kdrive search [--path SUBDIR] TERM...)
 
 Run "kdrive <command> --help" for command-specific help.
 `

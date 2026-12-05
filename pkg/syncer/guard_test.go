@@ -36,4 +36,8 @@ var _ = Describe("GuardDeletes", func() {
 		Expect(syncer.GuardDeletes(dels(3), 10, 0.30, false)).To(Succeed())
 		Expect(syncer.GuardDeletes(dels(4), 10, 0.30, false)).To(HaveOccurred())
 	})
+
+	It("passes every delete with a threshold of 1, without --force", func() {
+		Expect(syncer.GuardDeletes(dels(10), 10, 1, false)).To(Succeed())
+	})
 })
