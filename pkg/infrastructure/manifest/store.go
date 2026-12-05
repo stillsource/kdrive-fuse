@@ -88,6 +88,11 @@ func (m *Manifest) Save(path string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("manifest: mkdir %s: %w", dir, err)
 	}
+	// MkdirAll and O_CREATE keep the mode of what already exists: tighten a
+	// directory made by an older version and drop a temp file left by a crash.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return fmt.Errorf("manifest: chmod %s: %w", dir, err)
+	}
 
 	data := []byte(formatHeader + "\n")
 	for _, rel := range m.sortedKeys() {
@@ -96,6 +101,7 @@ func (m *Manifest) Save(path string) error {
 	}
 
 	tmp := path + ".tmp"
+	_ = os.Remove(tmp)
 	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return fmt.Errorf("manifest: create temp: %w", err)
