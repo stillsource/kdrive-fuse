@@ -1,0 +1,45 @@
+package kdriveapi
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/stillsource/kdrive-fuse/pkg/service"
+)
+
+// The API answers in HTTP/2, whose header timeout is a different error from
+// the HTTP/1 one: the retry rules must hold for both.
+var _ = Describe("an upload over HTTP/2", func() {
+	It("is not replayed when its reply comes after the header timeout", func() {
+		var calls atomic.Int32
+		mux := http.NewServeMux()
+		mux.HandleFunc("/2/drive/1234/upload", func(w http.ResponseWriter, r *http.Request) {
+			_ = readBody(r)
+			calls.Add(1)
+			time.Sleep(200 * time.Millisecond) // stored, but answered late
+			writeJSON(w, 200, `{"data":{"id":9,"name":"p.jpg","type":"file","size":1}}`)
+		})
+		srv := httptest.NewUnstartedServer(mux)
+		srv.EnableHTTP2 = true
+		srv.StartTLS()
+		DeferCleanup(srv.Close)
+
+		c := New(testToken, testDriveID,
+			WithBaseURL(srv.URL+"/2/drive"), WithUploadBaseURL(srv.URL+"/2/drive"),
+			WithLogger(slog.New(&recordingHandler{})), WithRetries(2, 5*time.Millisecond),
+			WithHTTPClient(srv.Client()), WithUploadTimeout(50*time.Millisecond))
+		_, err := c.Files.Upload(context.Background(), service.UploadInput{
+			ParentID: 1, Name: "p.jpg", Body: bytes.NewReader([]byte("x")), Size: 1,
+		})
+		Expect(err).To(HaveOccurred())
+		Expect(calls.Load()).To(Equal(int32(1)))
+	})
+})

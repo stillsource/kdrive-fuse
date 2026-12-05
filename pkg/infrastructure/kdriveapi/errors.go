@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 
 	scerr "github.com/scality/go-errors"
@@ -68,5 +69,14 @@ func isRetryableError(ctx context.Context, err error, idempotent bool) bool {
 	if err == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) {
 		return false
 	}
-	return idempotent || !errors.Is(err, context.DeadlineExceeded)
+	return idempotent || !isTimeout(err)
+}
+
+// isTimeout reports a per-request timeout. The HTTP/2 header timeout is a
+// net.Error with Timeout() true but does not match context.DeadlineExceeded.
+// A dial timeout counts too: a POST then fails instead of being retried, the
+// safe side when we can't tell whether it reached the server.
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout()
 }
