@@ -35,7 +35,7 @@ var _ = Describe("writeHandle", func() {
 
 	// newWH builds a writeHandle over the wired use cases — keeps call sites terse.
 	newWH := func(parentID, existingFileID int64, name string, onUploaded func(domain.FileInfo)) *writeHandle {
-		wh, err := newWriteHandle(seed, comm, parentID, existingFileID, name, onUploaded)
+		wh, err := newWriteHandle("", seed, comm, parentID, existingFileID, name, onUploaded)
 		Expect(err).NotTo(HaveOccurred())
 		return wh
 	}
@@ -73,6 +73,66 @@ var _ = Describe("writeHandle", func() {
 		_, _ = wh.Write(ctx, []byte("late"), 0)
 		Expect(wh.Release(ctx)).To(BeZero())
 		Expect(bodies).To(Equal([]string{"late"})) // Release is the safety net
+	})
+
+	It("commits writes that follow a Flush, as an edit of the file just created", func() {
+		// `{ date; date; } > f` or `make > log`: each child that exits sends a
+		// FLUSH, and the parent keeps writing after it.
+		var bodies []string
+		fake.UploadStub = uploadRecorder(&bodies)
+		wh := newWH(1, 0, "log", nil)
+
+		_, _ = wh.Write(ctx, []byte("one\n"), 0)
+		Expect(wh.Flush(ctx)).To(BeZero())
+		_, _ = wh.Write(ctx, []byte("two\n"), 4)
+		Expect(wh.Flush(ctx)).To(BeZero())
+		Expect(wh.Release(ctx)).To(BeZero())
+
+		Expect(bodies).To(Equal([]string{"one\n", "one\ntwo\n"}))
+		Expect(fake.UploadCalls).To(HaveLen(2))
+		Expect(fake.UploadCalls[1].ExistingFileID).To(Equal(int64(99)), `an edit, not a "log (1)" duplicate`)
+		Expect(fake.DownloadStreamCalls).To(BeEmpty(), "the buffer already holds the content")
+	})
+
+	It("commits an ftruncate that follows a Flush", func() {
+		var bodies []string
+		fake.UploadStub = uploadRecorder(&bodies)
+		wh := newWH(1, 0, "x.txt", nil)
+
+		_, _ = wh.Write(ctx, []byte("one two\n"), 0)
+		Expect(wh.Flush(ctx)).To(BeZero())
+		wh.truncateTo(3)
+		Expect(wh.Release(ctx)).To(BeZero())
+		Expect(bodies).To(Equal([]string{"one two\n", "one"}))
+	})
+
+	It("an ftruncate to a non-zero size keeps the head of the remote file", func() {
+		fake.DownloadStreamResults = map[int64]servicefakes.DownloadStreamResult{
+			10: {Data: []byte("ABCDEFGHIJ")},
+		}
+		var bodies []string
+		fake.UploadStub = uploadRecorder(&bodies)
+		wh := newWH(1, 10, "f.txt", nil)
+
+		wh.truncateTo(5)
+		_, _ = wh.Write(ctx, []byte("x"), 0)
+		Expect(wh.Release(ctx)).To(BeZero())
+		Expect(bodies).To(Equal([]string{"xBCDE"}))
+	})
+
+	It("an ftruncate that shrinks then grows does not bring the old tail back", func() {
+		fake.DownloadStreamResults = map[int64]servicefakes.DownloadStreamResult{
+			10: {Data: []byte("ABCDEFGHIJ")},
+		}
+		var bodies []string
+		fake.UploadStub = uploadRecorder(&bodies)
+		wh := newWH(1, 10, "f.txt", nil)
+
+		wh.truncateTo(3)
+		wh.truncateTo(8)
+		_, _ = wh.Write(ctx, []byte("x"), 0)
+		Expect(wh.Release(ctx)).To(BeZero())
+		Expect(bodies).To(Equal([]string{"xBC\x00\x00\x00\x00\x00"}))
 	})
 
 	It("a truncate then write uploads only the new bytes (no stale tail)", func() {

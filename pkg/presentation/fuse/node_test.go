@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -314,6 +315,56 @@ var _ = Describe("DirNode via FUSE mount — mutating paths", func() {
 		Expect(fx.Fake.GetUploadCalls()[0].ExistingFileID).To(Equal(int64(0)))
 	})
 
+	It("uploads a new file with the mtime set before close (cp -p)", func() {
+		fx := newMountFixture(baseFake())
+		p := filepath.Join(fx.Dir, "kept.txt")
+		f, err := os.Create(p)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.WriteString("data")
+		Expect(err).NotTo(HaveOccurred())
+		t := time.Unix(1234567890, 0)
+		Expect(os.Chtimes(p, t, t)).To(Succeed())
+		Expect(f.Close()).To(Succeed())
+		calls := fx.Fake.GetUploadCalls()
+		Expect(calls).NotTo(BeEmpty())
+		Expect(calls[len(calls)-1].ModifiedAt).To(Equal(int64(1234567890)))
+		Expect(fx.Fake.GetSetModifiedAtCalls()).To(BeEmpty())
+	})
+
+	It("uploads an edited file with the mtime set before close, not SetMtime then upload", func() {
+		fx := newMountFixture(baseFake())
+		p := filepath.Join(fx.Dir, "hello.txt")
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_TRUNC, 0)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.WriteString("new")
+		Expect(err).NotTo(HaveOccurred())
+		t := time.Unix(1234567890, 0)
+		Expect(os.Chtimes(p, t, t)).To(Succeed())
+		Expect(f.Close()).To(Succeed())
+		calls := fx.Fake.GetUploadCalls()
+		Expect(calls).NotTo(BeEmpty())
+		Expect(calls[len(calls)-1].ModifiedAt).To(Equal(int64(1234567890)))
+		Expect(fx.Fake.GetSetModifiedAtCalls()).To(BeEmpty())
+	})
+
+	It("applies an ftruncate to a file being created", func() {
+		fake := baseFake()
+		var got atomic.Value
+		fake.UploadStub = func(_ context.Context, in service.UploadInput) (domain.FileInfo, error) {
+			data, _ := io.ReadAll(in.Body)
+			got.Store(string(data))
+			return domain.FileInfo{ID: 51, Name: in.Name, Size: in.Size, Type: domain.FileTypeFile}, nil
+		}
+		fx := newMountFixture(fake)
+		f, err := os.Create(filepath.Join(fx.Dir, "cut.txt"))
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.WriteString("hello world")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.Truncate(5)).To(Succeed())
+		Expect(f.Close()).To(Succeed())
+		Expect(got.Load()).To(Equal("hello"))
+	})
+
 	It("Create (new file) commits UploadInput with Conflict 'rename'", func() {
 		fake := baseFake()
 		fake.UploadStub = func(_ context.Context, in service.UploadInput) (domain.FileInfo, error) {
@@ -344,6 +395,32 @@ var _ = Describe("DirNode via FUSE mount — mutating paths", func() {
 		Expect(calls).To(HaveLen(1))
 		Expect(calls[0].ExistingFileID).To(Equal(int64(10)))
 		Expect(calls[0].Conflict).To(Equal(""))
+	})
+
+	It("sets the mtime of a new file not uploaded yet (cp -p), without calling the API", func() {
+		fx := newMountFixture(baseFake())
+		p := filepath.Join(fx.Dir, "copy.txt")
+		f, err := os.Create(p)
+		Expect(err).NotTo(HaveOccurred())
+		defer f.Close() //nolint:errcheck // test cleanup
+		when := time.Unix(1700000000, 0)
+		Expect(os.Chtimes(p, when, when)).To(Succeed())
+		Expect(fx.Fake.SetModifiedAtCalls).To(BeEmpty())
+	})
+
+	It("gives two files being created distinct inode numbers", func() {
+		fx := newMountFixture(baseFake())
+		a, err := os.Create(filepath.Join(fx.Dir, "a.txt"))
+		Expect(err).NotTo(HaveOccurred())
+		defer a.Close()                                     //nolint:errcheck // test cleanup
+		b, err := os.Create(filepath.Join(fx.Dir, "b.txt")) // same name length
+		Expect(err).NotTo(HaveOccurred())
+		defer b.Close() //nolint:errcheck // test cleanup
+		sa, err := a.Stat()
+		Expect(err).NotTo(HaveOccurred())
+		sb, err := b.Stat()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sa.Sys().(*syscall.Stat_t).Ino).NotTo(Equal(sb.Sys().(*syscall.Stat_t).Ino))
 	})
 
 	It("does not upload a file created and closed without writing (no 0-byte placeholder)", func() {

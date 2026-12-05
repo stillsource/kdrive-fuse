@@ -3,6 +3,7 @@ package fuse
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -128,6 +129,9 @@ func (d *DirNode) Mkdir(ctx context.Context, name string, _ uint32, out *fuse.En
 	return d.NewInode(ctx, node, fs.StableAttr{Mode: syscall.S_IFDIR, Ino: uint64(info.ID)}), 0
 }
 
+// nextTempIno numbers the files being created; see Create.
+var nextTempIno atomic.Uint64
+
 // Create makes a new file placeholder and returns a writable handle.
 // The real ID is assigned after the upload completes (patched via onUploaded).
 // Overwriting an existing file does not go through here — the kernel resolves it
@@ -137,12 +141,14 @@ func (d *DirNode) Create(ctx context.Context, name string, _ uint32, _ uint32, o
 	if d.kdfs.ReadOnly {
 		return nil, nil, 0, syscall.EROFS
 	}
-	// Temporary inode number — stable during the handle's lifetime, replaced on next Lookup.
-	tmpIno := uint64(d.folderID)<<32 ^ uint64(len(name))
+	// Temporary inode number, stable during the handle's lifetime and replaced
+	// on the next Lookup. The top bit keeps it apart from kDrive ids; the
+	// counter keeps two new files apart.
+	tmpIno := 1<<63 | nextTempIno.Add(1)
 	node := &FileNode{kdfs: d.kdfs, info: domain.FileInfo{Name: name}}
 	child := d.NewInode(ctx, node, fs.StableAttr{Mode: syscall.S_IFREG, Ino: tmpIno})
 
-	wh, err := newWriteHandle(d.kdfs.SeedContent, d.kdfs.CommitWrite, d.folderID, 0, name, func(info domain.FileInfo) {
+	wh, err := newWriteHandle(d.kdfs.TempDir, d.kdfs.SeedContent, d.kdfs.CommitWrite, d.folderID, 0, name, func(info domain.FileInfo) {
 		// CommitWrite already invalidates the parent listing; only patch the node.
 		node.info = info
 	})
@@ -150,6 +156,9 @@ func (d *DirNode) Create(ctx context.Context, name string, _ uint32, _ uint32, o
 		slog.Error("create tempfile", "err", err)
 		return nil, nil, 0, syscall.EIO
 	}
+	// Linked like in Open, so an ftruncate before close reaches the buffer.
+	wh.node = node
+	node.wh = wh
 
 	out.Mode = 0o644 | syscall.S_IFREG
 	out.SetAttrTimeout(30 * time.Second)

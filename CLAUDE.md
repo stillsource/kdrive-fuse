@@ -31,7 +31,7 @@ fusermount -u ~/kDrive-vfs                         # manual unmount
 
 Shared `KDRIVE_*` env (loaded by both binaries via `pkg/appconfig`):
 Required: `KDRIVE_API_TOKEN`, `KDRIVE_DRIVE_ID`.
-Optional: `KDRIVE_ROOT_FOLDER_ID` (default `1`), `KDRIVE_BASE_URL`, `KDRIVE_UPLOAD_BASE_URL`, `KDRIVE_CACHE_TTL_SECONDS` (default `30`), `KDRIVE_DISK_CACHE_DIR` (default `~/.cache/kdrive-fuse`; forced to `0700` with `0600` files, the daemon refuses to start if it can't), `KDRIVE_DISK_CACHE_MAX_GB` (default `2`), `KDRIVE_READONLY` (default `false`; set to `1` or `true` to reject all writes with EROFS), `KDRIVE_LOG_FORMAT` (default `text`; set to `json` for structured jq-friendly logs), `KDRIVE_METRICS_ADDR` (default empty/off; set to e.g. `:9090` to serve a Prometheus `/metrics` side-car — daemon only), `KDRIVE_WALK_PARALLELISM` (default `8`; concurrent listings when `kdrive search` walks the tree), `KDRIVE_UPLOAD_PARALLELISM` (default `4`; concurrent chunk uploads for the chunked upload-session path — files > 16 MB; runs on the stdlib default HTTP transport, whose connection pool aggregates bandwidth across the parallel chunk requests — do NOT force HTTP/1.1, it breaks the upload host connection).
+Optional: `KDRIVE_ROOT_FOLDER_ID` (default `1`), `KDRIVE_BASE_URL`, `KDRIVE_UPLOAD_BASE_URL`, `KDRIVE_CACHE_TTL_SECONDS` (default `30`), `KDRIVE_DISK_CACHE_DIR` (default `~/.cache/kdrive-fuse`; forced to `0700` with `0600` files, the daemon refuses to start if it can't; its `uploads/` subdir holds the working files of open writes; the ones a crash left are dropped at start), `KDRIVE_DISK_CACHE_MAX_GB` (default `2`), `KDRIVE_READONLY` (default `false`; set to `1` or `true` to reject all writes with EROFS), `KDRIVE_LOG_FORMAT` (default `text`; set to `json` for structured jq-friendly logs), `KDRIVE_METRICS_ADDR` (default empty/off; set to e.g. `:9090` to serve a Prometheus `/metrics` side-car — daemon only), `KDRIVE_WALK_PARALLELISM` (default `8`; concurrent listings when `kdrive search` walks the tree), `KDRIVE_UPLOAD_PARALLELISM` (default `4`; concurrent chunk uploads for the chunked upload-session path — files > 16 MB; runs on the stdlib default HTTP transport, whose connection pool aggregates bandwidth across the parallel chunk requests — do NOT force HTTP/1.1, it breaks the upload host connection).
 
 Daemon-only env (loaded by `cmd/kdrive-fuse/config`):
 Required: `KDRIVE_MOUNT`.
@@ -187,12 +187,12 @@ Cache invalidation is implicit: a remote mtime change produces a different cache
 
 1. `cp src ~/kDrive-vfs/dst` (new file) → `DirNode.Create` returns a `writeHandle` with `existingFileID=0`
 2. `echo > existing` → `FileNode.Open(O_WRONLY)` returns a `writeHandle` (`existingFileID=f.info.ID`) over an **empty** working tempfile — no eager seed
-3. Kernel sends `Setattr(size=N)` for truncate — may arrive before or after `Open`; either way it's recorded (the `FileNode.wh` back-reference, or a zero `f.info.Size` seen at `Open`) and **suppresses the seed**, so a short rewrite never keeps a stale tail
+3. Kernel sends `Setattr(size=N)` for truncate — may arrive before or after `Open`; either way it's recorded (the `FileNode.wh` back-reference, or a zero `f.info.Size` seen at `Open`) and keeps the rewrite from bringing back a stale tail: size 0 **suppresses the seed**, size N>0 seeds on the first write and then keeps only the first N bytes
 4. `Write(data, off)` → on the **first** write of a non-truncating edit, the `SeedContent` use case pulls the remote content into the working file (`DownloadStream`, lazy seed); then `WriteAt`
-5. **Commit** (the `CommitWrite` use case: `FileWriter.Upload` → patch `FileNode.info` → invalidate parent dir cache in `DirCache`) happens once the content is final: on a `Flush` that follows a `Write` (so `close()` surfaces upload errors), or on `Release` as a safety net (writes after the last flush, a truncate with no write, a new empty file). A `Flush` before any write is a no-op
+5. **Commit** (the `CommitWrite` use case: `FileWriter.Upload` → patch `FileNode.info` → invalidate parent dir cache in `DirCache`) happens once the content is final: on a `Flush` that follows a `Write` (so `close()` surfaces upload errors), or on `Release` as a safety net (writes after the last flush). A handle never written is not uploaded, so `touch new` and `: > existing` do not persist. A `Flush` before any write is a no-op. A write after a commit marks the handle dirty again, and the next commit edits the file by its id (no `name (1)` duplicate)
 6. `Release` → commit if still pending, then close + remove the working file
 
-Each commit is single-shot (whole file buffered, capped at 100 MB in practice). Transient failures (429 / 5xx / transport errors) are retried with exponential backoff: the body is an `io.ReadSeeker` rewound before each attempt. A non-transient 4xx (e.g. hash mismatch) fails fast without retry. Because the commit waits for a write (or `Release`), it is immune to the kernel sending FLUSH before the WRITEs on a truncating rewrite.
+Each commit uploads the whole working file: in one request up to 16 MiB, through a chunked upload session above. Transient failures (429 / 5xx / transport errors) are retried with exponential backoff: the body is an `io.ReadSeeker` rewound before each attempt. A non-transient 4xx (e.g. hash mismatch) fails fast without retry. Because the commit waits for a write (or `Release`), it is immune to the kernel sending FLUSH before the WRITEs on a truncating rewrite.
 
 ### Data flow — delete
 
@@ -235,7 +235,7 @@ kDrive has no POSIX ownership. Every node stamps the mounting user's uid/gid (`K
 
 kDrive file/folder IDs are used directly as FUSE inode numbers (`uint64(f.ID)`). Stable across restarts.
 
-Exception: `Create` uses a temporary inode (`folderID<<32 ^ len(name)`) until the first `Flush` completes. The `FileNode.info` is patched with the real ID via the upload callback, so subsequent `Open(O_WRONLY)` enters edit mode correctly.
+Exception: `Create` uses a temporary inode (top bit set, plus a counter, so it never matches a kDrive id or another new file) until the first `Flush` completes. A `touch` on that file before its upload is sent with the upload; with no write yet, it only records the time locally. The `FileNode.info` is patched with the real ID via the upload callback, so subsequent `Open(O_WRONLY)` enters edit mode correctly.
 
 ## Tests
 

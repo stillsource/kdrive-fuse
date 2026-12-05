@@ -210,6 +210,20 @@ var _ = Describe("FilesService", func() {
 			Expect(gotURL).To(ContainSubstring("total_chunk_hash=xxh3%3A"))
 		})
 
+		It("sends the given modification time instead of now", func() {
+			var gotURL string
+			fx.Mux.HandleFunc("/2/drive/1234/upload", func(w http.ResponseWriter, r *http.Request) {
+				_ = readBody(r)
+				gotURL = r.URL.String()
+				writeJSON(w, 200, `{"data":{"id":9,"name":"m.txt","type":"file","size":1}}`)
+			})
+			_, err := fx.Client.Files.Upload(ctx, service.UploadInput{
+				ParentID: 1, Name: "m.txt", Body: bytes.NewReader([]byte("x")), Size: 1, ModifiedAt: 1234567890,
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(gotURL).To(ContainSubstring("last_modified_at=1234567890"))
+		})
+
 		It("retries a 429 then succeeds, rewinding the body each attempt", func() {
 			var calls int
 			var lastBody []byte

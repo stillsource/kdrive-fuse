@@ -5,6 +5,7 @@ package e2e_test
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -37,8 +38,53 @@ var _ = Describe("kdrive-fuse daemon", func() {
 		for _, e := range entries {
 			info, err := e.Info()
 			Expect(err).NotTo(HaveOccurred())
-			Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o600)), e.Name())
+			want := os.FileMode(0o600)
+			if e.IsDir() { // the write buffers dir
+				want = 0o700
+			}
+			Expect(info.Mode().Perm()).To(Equal(want), e.Name())
 		}
+	})
+
+	It("exits on SIGTERM while a shell sits in the mount", func() {
+		srv := newServer()
+		srv.Seed("docs/a.txt", []byte("a"))
+		home := GinkgoT().TempDir()
+		cache := filepath.Join(home, "cache-dir")
+		Expect(os.Mkdir(cache, 0o700)).To(Succeed())
+		d := mount(srv, home, cache)
+
+		busy, err := os.Open(filepath.Join(d.mnt, "docs")) // like a shell's cwd
+		Expect(err).NotTo(HaveOccurred())
+		defer busy.Close() //nolint:errcheck // test cleanup
+		Expect(d.proc.Signal(syscall.SIGTERM)).To(Succeed())
+
+		Eventually(d.alive, 10*time.Second, 50*time.Millisecond).Should(BeFalse())
+		Expect(mounted(d.mnt)).To(BeFalse(), "no dead mount left behind")
+	})
+
+	It("frees the mount point on SIGTERM when busy, and still commits the open file", func() {
+		srv := newServer()
+		srv.Seed("docs/a.txt", []byte("a"))
+		home := GinkgoT().TempDir()
+		cache := filepath.Join(home, "cache-dir")
+		Expect(os.Mkdir(cache, 0o700)).To(Succeed())
+		d := mount(srv, home, cache)
+
+		busy, err := os.Create(filepath.Join(d.mnt, "new.txt")) // like an editor holding a file
+		Expect(err).NotTo(HaveOccurred())
+		_, err = busy.WriteString("precious")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(d.proc.Signal(syscall.SIGTERM)).To(Succeed())
+
+		Eventually(func() bool { return mounted(d.mnt) }, 10*time.Second, 50*time.Millisecond).
+			Should(BeFalse(), "the mount point is free while the file is still open")
+		Expect(d.alive()).To(BeTrue(), "the daemon waits for the open file")
+		Expect(busy.Close()).To(Succeed())
+		Eventually(d.alive, 10*time.Second, 50*time.Millisecond).Should(BeFalse())
+		_, content, ok := srv.Lookup("new.txt")
+		Expect(ok).To(BeTrue())
+		Expect(string(content)).To(Equal("precious"))
 	})
 
 	It("writes, edits, renames, moves and deletes through the mount", func() {
@@ -61,6 +107,22 @@ var _ = Describe("kdrive-fuse daemon", func() {
 		Expect(ok).To(BeTrue())
 		Expect(content).To(Equal(big))
 		bigID := info.ID
+
+		By("writing after a flush, like a shell redirect whose child exits")
+		f, err := os.Create(at("log.txt"))
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.WriteString("one\n")
+		Expect(err).NotTo(HaveOccurred())
+		dup, err := syscall.Dup(int(f.Fd()))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(syscall.Close(dup)).To(Succeed()) // closing a copy of the fd sends FLUSH
+		_, err = f.WriteString("two\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.Close()).To(Succeed())
+		_, content, _ = srv.Lookup("log.txt")
+		Expect(string(content)).To(Equal("one\ntwo\n"))
+		_, _, ok = srv.Lookup("log (1).txt")
+		Expect(ok).To(BeFalse(), "the second commit edits the file")
 
 		By("editing the large file in place")
 		big2 := randomBytes(bigSize, 3)

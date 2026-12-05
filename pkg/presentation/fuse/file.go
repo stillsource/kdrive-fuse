@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -82,7 +83,15 @@ func (f *FileNode) Setattr(ctx context.Context, _ fs.FileHandle, in *fuse.SetAtt
 			wh.truncateTo(int64(size))
 		}
 	}
-	if mt, ok := in.GetMTime(); ok {
+	f.mu.Lock()
+	wh := f.wh
+	f.mu.Unlock()
+	if mt, ok := in.GetMTime(); ok && (wh != nil && wh.holdMtime(mt.Unix()) || f.info.ID == 0) {
+		// A write not uploaded yet (cp -p sets the time before close): the
+		// upload carries the time, a SetMtime now would be overwritten by it.
+		// A new file never written has no remote file to stamp at all.
+		f.info.LastModifiedAt = mt.Unix()
+	} else if ok {
 		_, parent := f.EmbeddedInode().Parent()
 		if parent == nil {
 			slog.Error("setattr mtime: no parent", "name", f.info.Name)
@@ -138,7 +147,7 @@ func (f *FileNode) Open(_ context.Context, flags uint32) (fs.FileHandle, uint32,
 		return nil, 0, syscall.EIO
 	}
 
-	wh, err := newWriteHandle(f.kdfs.SeedContent, f.kdfs.CommitWrite, pDir.folderID, f.info.ID, f.info.Name, func(info domain.FileInfo) {
+	wh, err := newWriteHandle(f.kdfs.TempDir, f.kdfs.SeedContent, f.kdfs.CommitWrite, pDir.folderID, f.info.ID, f.info.Name, func(info domain.FileInfo) {
 		// CommitWrite already invalidates the parent listing; only patch the node.
 		f.info = info
 	})
@@ -220,7 +229,7 @@ func (h *readHandle) Release(_ context.Context) syscall.Errno {
 var errNoCache = errors.New("disk cache not configured")
 
 // writeHandle buffers writes to a working tempfile and commits them to the
-// server once (on Flush after the first write, with Release as a safety net).
+// server on a Flush that follows a write, with Release as a safety net.
 // existingFileID > 0 enters edit mode (replace remote content); 0 creates a new file.
 type writeHandle struct {
 	seed           *usecase.SeedContent
@@ -232,10 +241,26 @@ type writeHandle struct {
 	onUploaded     func(domain.FileInfo)
 	node           *FileNode // set by Open; lets a late Setattr truncate this handle
 	mu             sync.Mutex
-	uploaded       bool // content already committed to the server
-	wrote          bool // at least one Write happened
-	truncated      bool // a truncate was requested (suppresses the remote seed)
-	seeded         bool // remote content has been pulled into the working file
+	uploaded       bool  // the server holds the current buffer
+	wrote          bool  // at least one Write happened
+	truncated      bool  // a truncate was requested (suppresses the remote seed)
+	seeded         bool  // remote content has been pulled into the working file
+	cutKeep        int64 // remote bytes an ftruncate keeps: the smallest size asked
+	cutSize        int64 // the last size asked
+	cutPending     bool  // an ftruncate waits for the seed
+	mtime          int64 // modification time for the next upload, 0 for now
+}
+
+// holdMtime keeps t for the upload still to come, and reports whether there
+// is one.
+func (h *writeHandle) holdMtime(t int64) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.wrote || h.uploaded {
+		return false
+	}
+	h.mtime = t
+	return true
 }
 
 // truncateTo resizes the buffered tempfile. The kernel may send a truncating
@@ -243,8 +268,22 @@ type writeHandle struct {
 func (h *writeHandle) truncateTo(n int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.wrote {
+		h.uploaded = false // an ftruncate after a Flush must be committed too
+	}
+	if n > 0 && !h.seeded && !h.truncated && h.existingFileID != 0 {
+		// The head of the remote file stays: cut it after the seed, which
+		// waits for the first write. A shrink then a grow keeps only the
+		// bytes the shrink left, and the grow adds zeros.
+		if !h.cutPending || n < h.cutKeep {
+			h.cutKeep = n
+		}
+		h.cutSize, h.cutPending = n, true
+		return
+	}
 	h.truncated = true
 	h.seeded = true // a truncate means we won't pull remote content under the new bytes
+	h.cutPending = false
 	if h.tmp != nil {
 		_ = h.tmp.Truncate(n)
 	}
@@ -254,11 +293,22 @@ var _ fs.FileWriter = (*writeHandle)(nil)
 var _ fs.FileFlusher = (*writeHandle)(nil)
 var _ fs.FileReleaser = (*writeHandle)(nil)
 
-func newWriteHandle(seed *usecase.SeedContent, commit *usecase.CommitWrite, parentID, existingFileID int64, name string, onUploaded func(domain.FileInfo)) (*writeHandle, error) {
-	tmp, err := os.CreateTemp("", "kdrive-upload-*")
+// openWrites counts the write handles not released yet.
+var openWrites atomic.Int64
+
+// OpenWrites returns the number of write handles not released yet. A stop
+// waits for it to reach zero, so a file still open for writing delays it.
+func OpenWrites() int64 { return openWrites.Load() }
+
+// UploadTempPrefix starts the name of every working file of an open write.
+const UploadTempPrefix = "kdrive-upload-"
+
+func newWriteHandle(tempDir string, seed *usecase.SeedContent, commit *usecase.CommitWrite, parentID, existingFileID int64, name string, onUploaded func(domain.FileInfo)) (*writeHandle, error) {
+	tmp, err := os.CreateTemp(tempDir, UploadTempPrefix+"*")
 	if err != nil {
 		return nil, err
 	}
+	openWrites.Add(1)
 	return &writeHandle{
 		seed:           seed,
 		commit:         commit,
@@ -283,6 +333,8 @@ func (h *writeHandle) Write(ctx context.Context, data []byte, off int64) (uint32
 		return 0, syscall.EIO
 	}
 	h.wrote = true
+	h.mtime = 0        // a write makes the file modified now
+	h.uploaded = false // a write after a Flush must be committed again
 	return uint32(n), 0
 }
 
@@ -303,10 +355,20 @@ func (h *writeHandle) seedLocked(ctx context.Context) syscall.Errno {
 		slog.Error("seed copy", "id", h.existingFileID, "err", err)
 		return syscall.EIO
 	}
+	if h.cutPending {
+		if h.tmp.Truncate(h.cutKeep) != nil || h.tmp.Truncate(h.cutSize) != nil {
+			return syscall.EIO
+		}
+		h.cutPending = false
+	}
 	h.seeded = true
 	return 0
 }
 
+// shortcut: each Flush after a write uploads the whole file again, so a loop
+// whose children all write to one redirect (`for ...; done > log`) sends
+// O(n^2) bytes. Fine for this workload; debounce the commit if it shows up.
+//
 // Flush commits the buffered content once at least one Write has happened, so a
 // FLUSH the kernel delivers *before* the WRITEs (which it does on a truncating
 // rewrite) is a harmless no-op. The commit also runs on Release as a safety net.
@@ -341,6 +403,7 @@ func (h *writeHandle) commitLocked(ctx context.Context) syscall.Errno {
 		Body:           h.tmp,
 		Size:           stat.Size(),
 		Conflict:       conflict,
+		ModifiedAt:     h.mtime,
 	}
 	info, err := h.commit.Execute(ctx, in, h.parentID)
 	if err != nil {
@@ -354,6 +417,10 @@ func (h *writeHandle) commitLocked(ctx context.Context) syscall.Errno {
 		return syscall.EIO
 	}
 	h.uploaded = true
+	// A later commit edits the file just created instead of adding "name (1)".
+	// The buffer already holds the whole content, so it needs no seed.
+	h.existingFileID = info.ID
+	h.seeded = true
 	if h.onUploaded != nil {
 		h.onUploaded(info)
 	}
@@ -379,6 +446,7 @@ func (h *writeHandle) Release(ctx context.Context) syscall.Errno {
 	if !h.uploaded && h.wrote {
 		_ = h.commitLocked(ctx)
 	}
+	defer openWrites.Add(-1) // after the commit: a stop waits for it
 	tmp := h.tmp
 	h.tmp = nil
 	node := h.node

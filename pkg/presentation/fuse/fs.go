@@ -43,6 +43,11 @@ type KDriveFS struct {
 	// return EROFS instead of forwarding to the remote. Read operations are
 	// unaffected.
 	ReadOnly bool
+
+	// TempDir holds the working files of open writes. Empty means the
+	// system default, often a tmpfs in RAM: a multi-GB copy into the mount
+	// would then use as much memory.
+	TempDir string
 }
 
 // NewKDriveFS is the FUSE composition root: it builds the listing cache and
