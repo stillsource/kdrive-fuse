@@ -23,6 +23,7 @@ var _ = Describe("Reading a file above the stream size", func() {
 		data        []byte
 		brokenStart atomic.Bool // the stream from 0 fails after 1 MiB
 		shrunk      atomic.Bool // the remote file is now 1 MiB, the listing still says 4
+		failSeek    atomic.Bool // a stream that starts past 0 cannot open
 	)
 
 	BeforeEach(func() {
@@ -36,7 +37,11 @@ var _ = Describe("Reading a file above the stream size", func() {
 		}}
 		brokenStart.Store(false)
 		shrunk.Store(false)
+		failSeek.Store(false)
 		fake.DownloadStreamStub = func(_ context.Context, _, off, _ int64) (io.ReadCloser, error) {
+			if off > 0 && failSeek.Load() {
+				return nil, domain.ErrServer
+			}
 			if shrunk.Load() {
 				return io.NopCloser(bytes.NewReader(data[min(off, 1<<20) : 1<<20])), nil
 			}
@@ -87,6 +92,17 @@ var _ = Describe("Reading a file above the stream size", func() {
 		Expect(err).NotTo(HaveOccurred())
 		_, err = f.ReadAt(buf, 1<<20+100<<10)
 		Expect(err).To(MatchError(syscall.EIO))
+	})
+
+	It("fails a read whose stream cannot open, after one retry", func() {
+		failSeek.Store(true)
+		f, err := os.Open(filepath.Join(fx.Dir, "video.mkv"))
+		Expect(err).NotTo(HaveOccurred())
+		defer f.Close() //nolint:errcheck // test cleanup
+		_, err = f.ReadAt(make([]byte, 100), 3<<20)
+		Expect(err).To(MatchError(syscall.EIO))
+		// Two opens per FUSE read; the kernel may retry a failed read once.
+		Expect(len(fx.Fake.GetDownloadStreamCalls())).To(BeElementOf(2, 4))
 	})
 })
 

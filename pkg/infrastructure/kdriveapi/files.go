@@ -134,7 +134,7 @@ func (s *FilesService) DownloadStream(ctx context.Context, fileID, off, length i
 		_ = resp.Body.Close()
 		cancel(nil)
 		return nil, scerr.Wrap(domain.ErrServer,
-			scerr.WithDetail(fmt.Sprintf("download range ignored: status %d", resp.StatusCode)))
+			scerr.WithDetailf("download range ignored: status %d", resp.StatusCode))
 	}
 	var body io.ReadCloser = cancelOnClose{newIdleReader(ctx, resp.Body, s.client.idleTimeout, cancel), cancel}
 	if s.client.metrics != nil {
