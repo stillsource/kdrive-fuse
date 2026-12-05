@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -96,6 +97,9 @@ func runShare(args []string, stdout, stderr io.Writer) int {
 func resolveFile(ctx context.Context, l remoteindex.Lister, rootID int64, p string) (int64, error) {
 	p = strings.Trim(path.Clean("/"+p), "/")
 	parentID, err := remoteindex.ResolveDir(ctx, l, rootID, path.Dir(p))
+	if errors.Is(err, domain.ErrNotFound) {
+		return 0, fmt.Errorf("not found: %s", p)
+	}
 	if err != nil {
 		return 0, err
 	}
