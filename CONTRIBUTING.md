@@ -21,7 +21,7 @@ make test-e2e-live            # same against the real API, see below
 make lint                     # golangci-lint
 ```
 
-`make test-e2e-live` works in a fresh `run-*` folder under `KDRIVE_E2E_FOLDER_ID` and purges it at the end. It needs `KDRIVE_API_TOKEN`, `KDRIVE_DRIVE_ID` and `KDRIVE_E2E_FOLDER_ID` in the environment. Use a dedicated test folder: the token gives access to the whole drive. CI runs it nightly (`.github/workflows/e2e-live.yml`), never on pull requests.
+`make test-e2e-live` works in a fresh `run-*` folder under `KDRIVE_E2E_FOLDER_ID` and purges it at the end. It needs `KDRIVE_API_TOKEN`, `KDRIVE_DRIVE_ID` and `KDRIVE_E2E_FOLDER_ID` in the environment. Use a dedicated test folder: the token gives access to the whole drive. CI runs it nightly (`.github/workflows/e2e-live.yml`), never on pull requests. Its secrets live in the `live` environment, which only `main` can use.
 
 A FUSE userspace helper is required to run or mount: `fuse3` on Linux, macFUSE on
 macOS.

@@ -21,6 +21,7 @@ jobs:
     # A manual run from another branch would hand it the secrets.
     if: github.repository == 'stillsource/kdrive-fuse' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: live # its secrets are only handed to main
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
