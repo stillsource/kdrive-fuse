@@ -55,7 +55,7 @@ pkg/domain/                     canonical, dependency-free core — imports noth
 pkg/service/                    the ports — the interfaces the use cases depend on (the "what", not the "how")
 ├── file.go                     FileReader / FileWriter / FileManager
 ├── cache.go                    ContentCache (disk-backed file content)
-├── sharer.go                   Sharer (public-link creation)
+├── sharer.go                   Sharer (public link: create, revoke)
 ├── upload_input.go             UploadInput (the write request DTO)
 └── servicefakes/               in-memory fakes for FileReader/FileWriter/FileManager/Sharer (stub/results/calls)
 pkg/usecase/                    application logic — one type per operation, wired over service ports
@@ -64,7 +64,7 @@ pkg/usecase/                    application logic — one type per operation, wi
 ├── seed_content.go             SeedContent (lazy pull of remote content for edits)
 ├── commit_write.go             CommitWrite (upload + parent-cache invalidate)
 ├── delete_entry.go             DeleteEntry, rename_entry.go RenameEntry, make_dir.go MakeDir
-└── share_file.go               ShareFile (wired into `kdrive share` CLI subcommand)
+└── share_file.go               ShareFile, RevokeShare (the `kdrive share` CLI subcommand)
 pkg/appconfig/                  shared KDRIVE_* env loader used by both binaries
 └── appconfig.go                Config + Load; Config.DI(logger) produces a di.Config
 pkg/infrastructure/             the adapters — concrete implementations of the service ports
@@ -146,7 +146,7 @@ The DI container builds the graph once at boot, so every flow below runs through
 
 ### kdrive CLI / sync / share
 
-`cmd/kdrive` is a command-line companion to the FUSE daemon. `pkg/presentation/cli.Run` dispatches subcommands: `sync` and `share`.
+`cmd/kdrive` is a command-line companion to the FUSE daemon. `pkg/presentation/cli.Run` dispatches subcommands: `sync`, `share`, `trash` and `search`.
 
 **`kdrive share REMOTE_PATH`** resolves a path under the drive root to a file ID (read-only listing via `remoteindex.Lister` — never creates directories), calls `usecase.NewShareFile(sharer).Execute(ctx, fileID)` which wraps `service.Sharer.Publish`, and prints `domain.ShareInfo.ShareURL` to stdout. The backend seam (`shareBackend` package var) mirrors the `syncBackend` pattern so tests can inject fakes. Intermediate segments must be directories; the final segment must be a non-directory file. With `--revoke`, it calls `usecase.RevokeShare` instead (`Sharer.Revoke`, a `DELETE` on the link; no link counts as done) and prints nothing.
 
