@@ -5,6 +5,7 @@ package e2e_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -240,6 +241,15 @@ var _ = Describe("against the real kDrive API", Label("live"), Ordered, func() {
 		Expect(os.WriteFile(at("mnt/big.bin"), big2, 0o644)).To(Succeed())
 		Expect(download("mnt/big.bin")).To(Equal(big2))
 		Expect(os.ReadFile(at("mnt/big.bin"))).To(Equal(big2))
+
+		By("reading the large file from an offset, as the mount streams it")
+		rc, err := client.Files.DownloadStream(ctx, idOf("mnt/big.bin"), 3<<20, 0)
+		Expect(err).NotTo(HaveOccurred(), "the API must answer a Range with 206")
+		head := make([]byte, 100)
+		_, err = io.ReadFull(rc, head)
+		Expect(rc.Close()).To(Succeed())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(head).To(Equal(big2[3<<20 : 3<<20+100]))
 
 		By("renaming onto an existing file, which replaces it")
 		trashed = append(trashed, idOf("mnt/new.txt"))
