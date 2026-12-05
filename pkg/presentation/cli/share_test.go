@@ -137,7 +137,7 @@ var _ = Describe("runShare with a fake backend", func() {
 		code := runShare([]string{"nosuchdir/foo.jpg"}, out, errb)
 
 		Expect(code).To(Equal(1))
-		Expect(errb.String()).To(ContainSubstring("not found"))
+		Expect(errb.String()).To(ContainSubstring("not found: nosuchdir/foo.jpg"))
 		Expect(sharer.PublishCalls).To(BeEmpty())
 	})
 

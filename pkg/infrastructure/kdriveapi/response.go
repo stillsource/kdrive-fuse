@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -138,30 +139,13 @@ func (c *Client) decodeJSONAt(ctx context.Context, method, url string, body []by
 	return nil
 }
 
-// endpointOf extracts the path component from a full URL (best effort, for logging).
-// Token-bearing URLs (none in this client) would be stripped by this caller anyway.
+// endpointOf returns the path of rawURL, for error messages.
 func endpointOf(rawURL string) string {
-	// crude: find "://host" and return after, else return as-is
-	const sep = "://"
-	i := indexOf(rawURL, sep)
-	if i < 0 {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Path == "" {
 		return rawURL
 	}
-	rest := rawURL[i+len(sep):]
-	j := indexOf(rest, "/")
-	if j < 0 {
-		return "/"
-	}
-	return rest[j:]
-}
-
-func indexOf(s, substr string) int {
-	for i := 0; i+len(substr) <= len(s); i++ {
-		if s[i:i+len(substr)] == substr {
-			return i
-		}
-	}
-	return -1
+	return u.Path
 }
 
 func drainAndClose(body io.ReadCloser) {

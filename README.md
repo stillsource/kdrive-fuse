@@ -122,6 +122,8 @@ kdrive sync --verify
 | `--delete-threshold F` | Refuse to delete more than fraction `F` of the tracked files (default `0.20`). `1` allows any deletion and keeps the drift guards, unlike `--force` |
 | `--assume-new` | (push only) Skip the first-run bootstrap; treat every local file as new |
 | `--refresh` | (push only) Re-bootstrap the manifest from a fresh remote index; a file deleted on the web is uploaded again |
+| `--two-way` | Sync both ways from the manifest baseline; a file changed on both sides is reported, not overwritten. Not with `--pull` |
+| `--detect-moves` | (push only) Turn a delete plus an upload with the same size and mtime into a server-side move. Heuristic, off by default |
 | `--verify` | After the run, report local vs remote presence + size differences (also runs with `--dry-run`) |
 | `--jobs N` | Concurrent transfers (default 8) |
 
@@ -203,7 +205,7 @@ On the first push to a non-empty remote (or with `--refresh`), `kdrive sync` boo
 |---|---|---|
 | List dir | ✅ | pages until exhausted |
 | Stat | ✅ | |
-| Download | ✅ | full + range stream |
+| Download | ✅ | range stream |
 | Upload | ✅ | single-shot ≤ 16 MB, parallel chunked session > 16 MB; retries transient failures |
 | Mkdir | ✅ | |
 | Delete | ✅ | soft-delete (trashable, recoverable) |

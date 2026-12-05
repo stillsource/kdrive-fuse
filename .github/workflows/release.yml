@@ -6,11 +6,13 @@ on:
       - "v*"
 
 permissions:
-  contents: write # create the GitHub Release and upload assets
+  contents: read
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub Release and upload assets
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -21,11 +23,12 @@ jobs:
         with:
           go-version: "1.26"
           check-latest: true
+          cache: false # a release must not restore a cache another run could have poisoned
 
       - name: Install fuse3
         run: sudo apt-get update && sudo apt-get install -y fuse3
 
-      - name: Tests (race) — never release a broken build
+      - name: Tests (race), never release a broken build
         run: go test -race ./...
 
       - name: Release with GoReleaser

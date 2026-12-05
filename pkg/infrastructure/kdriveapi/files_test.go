@@ -156,12 +156,21 @@ var _ = Describe("FilesService", func() {
 		})
 	})
 
-	Describe("Download", func() {
+	Describe("DownloadStream, read to the end", func() {
+		readAll := func(id int64) ([]byte, error) {
+			rc, err := fx.Client.Files.DownloadStream(ctx, id, 0, 0)
+			if err != nil {
+				return nil, err
+			}
+			defer rc.Close() //nolint:errcheck // test cleanup
+			return io.ReadAll(rc)
+		}
+
 		It("reads full body", func() {
 			fx.Mux.HandleFunc("/2/drive/1234/files/7/download", func(w http.ResponseWriter, r *http.Request) {
 				_, _ = w.Write([]byte("hello world"))
 			})
-			data, err := fx.Client.Files.Download(ctx, 7)
+			data, err := readAll(7)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(data)).To(Equal("hello world"))
 		})
@@ -176,7 +185,7 @@ var _ = Describe("FilesService", func() {
 					time.Sleep(40 * time.Millisecond)
 				}
 			})
-			data, err := fx.Client.Files.Download(ctx, 7)
+			data, err := readAll(7)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(data)).To(Equal("slow but steady"))
 		})
@@ -192,13 +201,13 @@ var _ = Describe("FilesService", func() {
 				}
 			})
 			start := time.Now()
-			_, err := fx.Client.Files.Download(ctx, 7)
+			_, err := readAll(7)
 			Expect(err).To(MatchError(ContainSubstring("stalled")))
 			Expect(time.Since(start)).To(BeNumerically("<", 2*time.Second))
 		})
 
 		It("rejects invalid id", func() {
-			_, err := fx.Client.Files.Download(ctx, 0)
+			_, err := readAll(0)
 			Expect(errors.Is(err, domain.ErrValidation)).To(BeTrue())
 		})
 	})

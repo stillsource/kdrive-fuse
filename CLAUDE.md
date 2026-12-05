@@ -75,7 +75,7 @@ pkg/infrastructure/             the adapters — concrete implementations of the
 │   │                           JSON calls use a 60s http client; downloads and uploads use clients with no total timeout (it would also bound the body): 60s / 2m to get the response headers, and a download or upload body that stalls 60s fails; default 5 retries, a per-request timeout included for GET only (a replayed POST may have been applied)
 │   ├── response.go             request / retry / decode plumbing
 │   ├── ports.go                the service interfaces the client satisfies
-│   ├── files.go                *FilesService (List, Stat, Download, DownloadStream, Upload, Mkdir, Delete, Rename, Move, SetModifiedAt)
+│   ├── files.go                *FilesService (List, Stat, DownloadStream, Upload, Mkdir, Delete, Rename, Move, SetModifiedAt)
 │   ├── trash.go                *FilesService trash methods (ListTrash, RestoreTrash, PurgeTrash, EmptyTrash)
 │   ├── shares.go               *SharesService (Publish, Revoke)
 │   ├── errors.go               HTTP-status → domain-sentinel mapping

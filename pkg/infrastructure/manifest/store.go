@@ -81,11 +81,17 @@ func parseLine(text string) (Entry, string, error) {
 
 // Save writes the manifest to path atomically (temp file in the same directory,
 // then rename), creating the parent directory if needed. Entries are written in
-// sorted path order for stable, diffable output.
+// sorted path order for stable, diffable output. The file and its directory are
+// private to the user: the manifest lists every synced path.
 func (m *Manifest) Save(path string) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("manifest: mkdir %s: %w", dir, err)
+	}
+	// MkdirAll and O_CREATE keep the mode of what already exists: tighten a
+	// directory made by an older version and drop a temp file left by a crash.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return fmt.Errorf("manifest: chmod %s: %w", dir, err)
 	}
 
 	data := []byte(formatHeader + "\n")
@@ -95,7 +101,8 @@ func (m *Manifest) Save(path string) error {
 	}
 
 	tmp := path + ".tmp"
-	out, err := os.Create(tmp)
+	_ = os.Remove(tmp)
+	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return fmt.Errorf("manifest: create temp: %w", err)
 	}

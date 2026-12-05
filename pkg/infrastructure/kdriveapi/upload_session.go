@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -301,27 +302,34 @@ func (s *FilesService) sessionCancel(ctx context.Context, token string) {
 	drainAndClose(resp.Body)
 }
 
-// doSessionAttempt runs build() with transient retry (5xx / 429 / transport),
-// mirroring the single-shot loop. build must produce a FRESH request (fresh body)
-// each call so the body replays on retry. On success the caller owns resp.Body.
+// doSessionAttempt sends the POST that build() makes, on the upload client,
+// with transient retry (5xx / 429 / transport), for the single-shot upload and
+// every session step. build must make a fresh request each call so the body
+// replays on retry. On success the caller owns resp.Body.
 func (s *FilesService) doSessionAttempt(ctx context.Context, build func() (*http.Request, error), op string) (*http.Response, error) {
 	var lastErr error
 	backoff := s.client.initialBackoff
 	for attempt := 0; attempt <= s.client.maxRetries; attempt++ {
 		if attempt > 0 {
 			if err := sleepCtx(ctx, backoff); err != nil {
+				s.client.observe(http.MethodPost, "error")
 				return nil, err
 			}
 			backoff *= 2
 		}
 		req, err := build()
 		if err != nil {
+			s.client.observe(http.MethodPost, "error")
+			if errors.Is(err, domain.ErrServer) {
+				return nil, err // a local I/O failure, such as a body seek
+			}
 			return nil, scerr.Wrap(domain.ErrValidation, scerr.WithDetailf("build %s req: %v", op, err))
 		}
 		resp, err := s.client.doUpload(req)
 		if err != nil {
 			lastErr = err
 			if !isRetryableError(ctx, err, false) {
+				s.client.observe(http.MethodPost, "error")
 				return nil, scerr.Wrap(domain.ErrServer, scerr.WithDetailf("%s transport", op), scerr.CausedBy(err))
 			}
 			s.client.log.Warn("kdrive session request failed",
@@ -335,6 +343,7 @@ func (s *FilesService) doSessionAttempt(ctx context.Context, build func() (*http
 				slog.String("op", op), slog.Int("status", resp.StatusCode), slog.Int("attempt", attempt+1))
 			continue
 		}
+		s.client.observe(http.MethodPost, strconv.Itoa(resp.StatusCode))
 		if resp.StatusCode >= 400 {
 			apiErr := fromResponse(resp, op)
 			drainAndClose(resp.Body)
@@ -345,5 +354,6 @@ func (s *FilesService) doSessionAttempt(ctx context.Context, build func() (*http
 	if lastErr == nil {
 		lastErr = fmt.Errorf("kdrive: %s retries exhausted", op)
 	}
+	s.client.observe(http.MethodPost, "error")
 	return nil, scerr.Wrap(domain.ErrServer, scerr.WithDetailf("%s retries exhausted", op), scerr.CausedBy(lastErr))
 }

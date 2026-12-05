@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"path"
 	"strings"
 
 	"github.com/stillsource/kdrive-fuse/pkg/appconfig"
@@ -91,44 +93,28 @@ func runShare(args []string, stdout, stderr io.Writer) int {
 }
 
 // resolveFile resolves a slash-separated path under rootID to a non-directory
-// file id by listing each path segment. It never creates directories.
-// Returns the file's id, or an error if the path is missing or resolves to a
-// directory.
+// file id. It never creates directories.
 func resolveFile(ctx context.Context, l remoteindex.Lister, rootID int64, p string) (int64, error) {
-	// Normalise: strip leading and trailing slashes, then split on "/".
-	p = strings.Trim(p, "/")
-	segments := strings.Split(p, "/")
-
-	currentID := rootID
-	for i, seg := range segments {
-		children, err := l.List(ctx, currentID)
-		if err != nil {
-			return 0, err
-		}
-
-		found, ok := findChild(children, seg)
-		if !ok {
-			return 0, fmt.Errorf("not found: %s", strings.Join(segments[:i+1], "/"))
-		}
-
-		isLast := i == len(segments)-1
-		if isLast {
-			if found.IsDir() {
-				return 0, fmt.Errorf("%s is a directory", p)
-			}
-			return found.ID, nil
-		}
-
-		// Intermediate segment must be a directory so we can traverse into it.
-		if !found.IsDir() {
-			return 0, fmt.Errorf("not found: %s", strings.Join(segments[:i+2], "/"))
-		}
-		currentID = found.ID
+	p = strings.Trim(path.Clean("/"+p), "/")
+	parentID, err := remoteindex.ResolveDir(ctx, l, rootID, path.Dir(p))
+	if errors.Is(err, domain.ErrNotFound) {
+		return 0, fmt.Errorf("not found: %s", p)
 	}
-
-	// len(segments) is always >= 1 after Split on a non-empty string, so the
-	// loop always returns inside. This is a safety net for an empty path.
-	return 0, fmt.Errorf("not found: %s", p)
+	if err != nil {
+		return 0, err
+	}
+	children, err := l.List(ctx, parentID)
+	if err != nil {
+		return 0, err
+	}
+	found, ok := findChild(children, path.Base(p))
+	if !ok {
+		return 0, fmt.Errorf("not found: %s", p)
+	}
+	if found.IsDir() {
+		return 0, fmt.Errorf("%s is a directory", p)
+	}
+	return found.ID, nil
 }
 
 // findChild locates the first child in infos whose Name equals name.

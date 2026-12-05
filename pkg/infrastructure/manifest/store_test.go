@@ -44,6 +44,19 @@ var _ = Describe("Load and Save", func() {
 		Expect(err).NotTo(HaveOccurred())
 	})
 
+	It("keeps the manifest private to the user", func() {
+		path := filepath.Join(dir, "sub", "m.tsv")
+		Expect(os.Mkdir(filepath.Dir(path), 0o755)).To(Succeed())   // made by an older version
+		Expect(os.WriteFile(path+".tmp", nil, 0o644)).To(Succeed()) // left by a crash
+		Expect(manifest.New().Save(path)).To(Succeed())
+		fi, err := os.Stat(path)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fi.Mode().Perm()).To(Equal(os.FileMode(0o600)))
+		di, err := os.Stat(filepath.Dir(path))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(di.Mode().Perm()).To(Equal(os.FileMode(0o700)))
+	})
+
 	It("writes entries in sorted path order", func() {
 		path := filepath.Join(dir, "m.tsv")
 		m := manifest.New()

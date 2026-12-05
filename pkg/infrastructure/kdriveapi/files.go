@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -83,24 +82,6 @@ func (s *FilesService) Stat(ctx context.Context, fileID int64) (domain.FileInfo,
 		return domain.FileInfo{}, err
 	}
 	return resp.Data, nil
-}
-
-// Download fetches the full content of a file into memory.
-// Small files only; for large files use DownloadStream.
-func (s *FilesService) Download(ctx context.Context, fileID int64) ([]byte, error) {
-	rc, err := s.DownloadStream(ctx, fileID, 0, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer rc.Close() //nolint:errcheck // cleanup only
-	data, err := io.ReadAll(rc)
-	if err != nil {
-		return nil, scerr.Wrap(domain.ErrServer,
-			scerr.WithDetailf("read download body: %v", err),
-			scerr.CausedBy(err),
-		)
-	}
-	return data, nil
 }
 
 // DownloadStream returns a streaming reader for file content.
@@ -275,12 +256,6 @@ func (s *FilesService) Upload(ctx context.Context, in service.UploadInput) (doma
 	if err != nil {
 		return domain.FileInfo{}, scerr.Wrap(domain.ErrServer, scerr.WithDetail("hash upload body"), scerr.CausedBy(err))
 	}
-	if _, err := in.Body.Seek(0, io.SeekStart); err != nil {
-		return domain.FileInfo{}, scerr.Wrap(domain.ErrServer,
-			scerr.WithDetail("upload body: seek to start for upload"),
-			scerr.CausedBy(err),
-		)
-	}
 
 	q := url.Values{}
 	q.Set("total_size", strconv.FormatInt(in.Size, 10))
@@ -300,96 +275,42 @@ func (s *FilesService) Upload(ctx context.Context, in service.UploadInput) (doma
 	endpoint := "/upload?" + q.Encode()
 	reqURL := s.client.uploadBaseURL + "/" + s.client.driveID + endpoint
 
-	// The body is an io.ReadSeeker, so we rewind it and retry transient failures
-	// (429 / 5xx / transport errors) with exponential backoff, mirroring doRaw.
-	// A non-transient 4xx (e.g. hash mismatch) is returned without retry.
-	var lastErr error
-	backoff := s.client.initialBackoff
-	for attempt := 0; attempt <= s.client.maxRetries; attempt++ {
-		if attempt > 0 {
-			if err := sleepCtx(ctx, backoff); err != nil {
-				return domain.FileInfo{}, err
-			}
-			backoff *= 2
-			if _, err := in.Body.Seek(0, io.SeekStart); err != nil {
-				return domain.FileInfo{}, scerr.Wrap(domain.ErrServer,
-					scerr.WithDetail("upload body: seek to start for retry"),
-					scerr.CausedBy(err),
-				)
-			}
+	// The body is an io.ReadSeeker: each attempt rewinds it. NopCloser keeps
+	// the transport from closing the caller's body (the writeHandle's
+	// *os.File) after an attempt, which would break the retry.
+	resp, err := s.doSessionAttempt(ctx, func() (*http.Request, error) {
+		if _, err := in.Body.Seek(0, io.SeekStart); err != nil {
+			return nil, scerr.Wrap(domain.ErrServer, scerr.WithDetail("seek upload body"), scerr.CausedBy(err))
 		}
-
-		// Wrap the body so the transport can't close it: http.Client closes the
-		// request body after every attempt, but we re-seek and reuse in.Body on
-		// retry. Without NopCloser, a transient 5xx/429 leaves the body (e.g. the
-		// writeHandle's *os.File) closed, and the retry fails with
-		// "seek: file already closed". NopCloser keeps the caller's body open.
 		var body io.Reader = io.NopCloser(in.Body)
 		if in.Size == 0 {
 			body = http.NoBody // anything else goes out chunked, which the API rejects
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, body)
 		if err != nil {
-			return domain.FileInfo{}, scerr.Wrap(domain.ErrValidation, scerr.WithDetailf("build upload req: %v", err))
+			return nil, err
 		}
 		req.Header.Set("Authorization", "Bearer "+s.client.token)
 		req.Header.Set("Content-Type", "application/octet-stream")
 		req.ContentLength = in.Size
-
-		resp, err := s.client.doUpload(req)
-		if err != nil {
-			lastErr = err
-			if !isRetryableError(ctx, err, false) {
-				return domain.FileInfo{}, scerr.Wrap(domain.ErrServer,
-					scerr.WithDetail("upload transport"),
-					scerr.CausedBy(err),
-				)
-			}
-			s.client.log.Warn("kdrive upload failed",
-				slog.Int("attempt", attempt+1),
-				slog.String("err", err.Error()),
-			)
-			continue
-		}
-
-		if shouldRetry(resp.StatusCode) && attempt < s.client.maxRetries {
-			drainAndClose(resp.Body)
-			lastErr = fmt.Errorf("transient %d", resp.StatusCode)
-			s.client.log.Warn("kdrive upload transient status",
-				slog.Int("status", resp.StatusCode),
-				slog.Int("attempt", attempt+1),
-			)
-			continue
-		}
-
-		if resp.StatusCode >= 400 {
-			apiErr := fromResponse(resp, "POST /upload")
-			drainAndClose(resp.Body)
-			return domain.FileInfo{}, apiErr
-		}
-
-		var out struct {
-			Data domain.FileInfo `json:"data"`
-		}
-		err = json.NewDecoder(resp.Body).Decode(&out)
-		drainAndClose(resp.Body)
-		if err != nil {
-			return domain.FileInfo{}, scerr.Wrap(domain.ErrServer,
-				scerr.WithDetail("decode upload response"),
-				scerr.CausedBy(err),
-			)
-		}
-		s.client.addUploaded(in.Size)
-		return out.Data, nil
+		return req, nil
+	}, "POST /upload")
+	if err != nil {
+		return domain.FileInfo{}, err
 	}
-
-	if lastErr == nil {
-		lastErr = fmt.Errorf("kdrive: upload retries exhausted")
+	var out struct {
+		Data domain.FileInfo `json:"data"`
 	}
-	return domain.FileInfo{}, scerr.Wrap(domain.ErrServer,
-		scerr.WithDetail("upload retries exhausted"),
-		scerr.CausedBy(lastErr),
-	)
+	err = json.NewDecoder(resp.Body).Decode(&out)
+	drainAndClose(resp.Body)
+	if err != nil {
+		return domain.FileInfo{}, scerr.Wrap(domain.ErrServer,
+			scerr.WithDetail("decode upload response"),
+			scerr.CausedBy(err),
+		)
+	}
+	s.client.addUploaded(in.Size)
+	return out.Data, nil
 }
 
 // Mkdir creates a directory named name inside parentID.
