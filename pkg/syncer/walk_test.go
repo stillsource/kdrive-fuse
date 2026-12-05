@@ -56,6 +56,15 @@ var _ = Describe("WalkLocal", func() {
 		Expect(got).NotTo(HaveKey("à trier/pending.jpg"))
 	})
 
+	It("skips the partial files a crashed pull left, but keeps a real .tmp", func() {
+		write("2025/.kdrive-partial-b.jpg", "half")
+		write("notes.tmp", "mine")
+		files, err := syncer.WalkLocal(root)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(relsOf(files)).To(HaveLen(1))
+		Expect(relsOf(files)).To(HaveKey("notes.tmp"))
+	})
+
 	It("returns an error for a missing root", func() {
 		_, err := syncer.WalkLocal(filepath.Join(root, "nope"))
 		Expect(err).To(HaveOccurred())

@@ -54,15 +54,27 @@ func Push(ctx context.Context, opts PushOptions, files FilesPort, rootID int64, 
 	if err != nil {
 		return Result{}, fmt.Errorf("walk %s: %w", opts.LocalRoot, err)
 	}
-	m, err := manifest.Load(manifestPath)
+	m, err := loadManifest(manifestPath)
 	if err != nil {
 		return Result{}, err
 	}
 	bootstrap := opts.Refresh || (m.Len() == 0 && !opts.AssumeNew)
 	if bootstrap || hasZeroRemoteID(m) {
-		idx, err := remoteindex.Build(ctx, files, rootID)
+		idx, err := buildIndex(ctx, files, rootID)
 		if err != nil {
 			return Result{}, fmt.Errorf("remote index: %w", err)
+		}
+		if opts.Refresh {
+			// A file gone from the remote must plan as an upload again.
+			var gone []string
+			m.Range(func(rel string, _ manifest.Entry) {
+				if _, ok := idx[rel]; !ok {
+					gone = append(gone, rel)
+				}
+			})
+			for _, rel := range gone {
+				m.Delete(rel)
+			}
 		}
 		if bootstrap {
 			Bootstrap(m, idx, local)

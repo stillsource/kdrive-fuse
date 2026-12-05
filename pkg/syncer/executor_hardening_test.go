@@ -38,7 +38,7 @@ var _ = Describe("executor error paths", func() {
 	It("PullExecutor.Download errors and leaves no temp file when the stream fails", func() {
 		root := GinkgoT().TempDir()
 		ex := syncer.NewPullExecutor(root, erroringDownloader{})
-		_, _, err := ex.Download(context.Background(), "a.jpg", 7)
+		_, _, err := ex.Download(context.Background(), "a.jpg", 7, 0)
 		Expect(err).To(HaveOccurred())
 		entries, readErr := os.ReadDir(root)
 		Expect(readErr).NotTo(HaveOccurred())

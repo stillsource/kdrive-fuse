@@ -13,6 +13,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/stillsource/kdrive-fuse/pkg/domain"
+	"github.com/stillsource/kdrive-fuse/pkg/infrastructure/manifest"
 	"github.com/stillsource/kdrive-fuse/pkg/syncer"
 )
 
@@ -61,6 +62,42 @@ var _ = Describe("Pull", func() {
 		Expect(string(data)).To(Equal("hello"))
 		_, err = os.Stat(mpath)
 		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("skips the folders the local walk prunes, so a later push can't delete them", func() {
+		rem.folders[1] = append(rem.folders[1],
+			domain.FileInfo{ID: 20, Name: ".dtrash", Type: domain.FileTypeDir},
+			domain.FileInfo{ID: 30, Name: "à trier", Type: domain.FileTypeDir})
+		rem.folders[20] = []domain.FileInfo{{ID: 21, Name: "x.jpg", Type: domain.FileTypeFile, Size: 1, LastModifiedAt: 100}}
+		rem.folders[30] = []domain.FileInfo{{ID: 31, Name: "y.jpg", Type: domain.FileTypeFile, Size: 1, LastModifiedAt: 100}}
+		rem.content[21], rem.content[31] = []byte("x"), []byte("y")
+
+		res, err := syncer.Pull(context.Background(), opts(), rem, 1, mpath, &strings.Builder{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Downloaded).To(Equal(1))
+		Expect(filepath.Join(root, ".dtrash")).NotTo(BeAnExistingFile())
+		Expect(filepath.Join(root, "à trier")).NotTo(BeAnExistingFile())
+		m, err := os.ReadFile(mpath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(m)).NotTo(ContainSubstring("x.jpg"))
+		Expect(string(m)).NotTo(ContainSubstring("y.jpg"))
+	})
+
+	It("ignores manifest entries under a skipped folder, left by an older sync", func() {
+		rem.folders[1] = append(rem.folders[1], domain.FileInfo{ID: 30, Name: "à trier", Type: domain.FileTypeDir})
+		rem.folders[30] = []domain.FileInfo{{ID: 31, Name: "y.jpg", Type: domain.FileTypeFile, Size: 1, LastModifiedAt: 100}}
+		Expect(os.MkdirAll(filepath.Join(root, "à trier"), 0o755)).To(Succeed())
+		y := filepath.Join(root, "à trier", "y.jpg")
+		Expect(os.WriteFile(y, []byte("y"), 0o644)).To(Succeed())
+		old := manifest.New()
+		old.Set("à trier/y.jpg", manifest.Entry{Size: 1, RemoteID: 31, RemoteMtime: 100})
+		Expect(old.Save(mpath)).To(Succeed())
+
+		o := opts()
+		o.DeleteThreshold = 1
+		_, err := syncer.Pull(context.Background(), o, rem, 1, mpath, &strings.Builder{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(y).To(BeAnExistingFile())
 	})
 
 	It("is a no-op on a second identical pull", func() {
@@ -112,6 +149,29 @@ var _ = Describe("Pull", func() {
 
 	// emptyRemote establishes a baseline (pulls a.jpg), then removes it from the
 	// remote so the next pull plans a local delete.
+	It("adopts a local file that already matches the remote on a first pull", func() {
+		Expect(os.WriteFile(filepath.Join(root, "a.jpg"), []byte("hello"), 0o644)).To(Succeed())
+		var out strings.Builder
+		res, err := syncer.Pull(context.Background(), opts(), rem, 1, mpath, &out)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Downloaded).To(Equal(0))
+		Expect(out.String()).NotTo(ContainSubstring("skip"))
+		m, err := os.ReadFile(mpath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(m)).To(ContainSubstring("a.jpg"), "tracked, so the next pull is quiet")
+	})
+
+	It("does not adopt a local file whose size differs from the remote", func() {
+		Expect(os.WriteFile(filepath.Join(root, "a.jpg"), []byte("mine!!"), 0o644)).To(Succeed())
+		var out strings.Builder
+		_, err := syncer.Pull(context.Background(), opts(), rem, 1, mpath, &out)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out.String()).To(ContainSubstring("skip (local changed): a.jpg"))
+		data, err := os.ReadFile(filepath.Join(root, "a.jpg"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(data)).To(Equal("mine!!"))
+	})
+
 	emptyRemote := func() {
 		_, err := syncer.Pull(context.Background(), opts(), rem, 1, mpath, &strings.Builder{})
 		Expect(err).NotTo(HaveOccurred())
@@ -128,6 +188,54 @@ var _ = Describe("Pull", func() {
 		Expect(res.Deleted).To(Equal(0))
 		_, statErr := os.Stat(filepath.Join(root, "a.jpg"))
 		Expect(statErr).NotTo(HaveOccurred()) // still there
+	})
+
+	It("keeps a locally-modified file that was deleted remotely", func() {
+		emptyRemote()
+		Expect(os.WriteFile(filepath.Join(root, "a.jpg"), []byte("LOCAL EDIT"), 0o644)).To(Succeed())
+		o := opts()
+		o.DeleteThreshold = 1 // past the guard without --force, which also skips this check
+		var out strings.Builder
+		res, err := syncer.Pull(context.Background(), o, rem, 1, mpath, &out)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Deleted).To(Equal(0))
+		Expect(out.String()).To(ContainSubstring("skip (local changed): a.jpg"))
+		data, err := os.ReadFile(filepath.Join(root, "a.jpg"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(data)).To(Equal("LOCAL EDIT"))
+		m, err := os.ReadFile(mpath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(m)).NotTo(ContainSubstring("a.jpg"), "untracked, so a push uploads it as new")
+	})
+
+	It("counts a kept locally-modified file in the delete guard baseline", func() {
+		for i := range int64(4) {
+			name := string(rune('a'+i)) + ".txt"
+			rem.folders[1] = append(rem.folders[1], domain.FileInfo{ID: 10 + i, Name: name, Type: domain.FileTypeFile, Size: 1, LastModifiedAt: 100})
+			rem.content[10+i] = []byte("x")
+		}
+		_, err := syncer.Pull(context.Background(), opts(), rem, 1, mpath, &strings.Builder{})
+		Expect(err).NotTo(HaveOccurred())
+		// 5 tracked; a.txt and b.txt go remotely, b.txt was edited locally.
+		rem.folders[1] = rem.folders[1][:1:1]
+		rem.folders[1] = append(rem.folders[1], domain.FileInfo{ID: 12, Name: "c.txt", Type: domain.FileTypeFile, Size: 1, LastModifiedAt: 100},
+			domain.FileInfo{ID: 13, Name: "d.txt", Type: domain.FileTypeFile, Size: 1, LastModifiedAt: 100})
+		Expect(os.WriteFile(filepath.Join(root, "b.txt"), []byte("LOCAL EDIT"), 0o644)).To(Succeed())
+
+		res, err := syncer.Pull(context.Background(), opts(), rem, 1, mpath, &strings.Builder{})
+		Expect(err).NotTo(HaveOccurred(), "1 delete of 5 tracked is not above the 20% guard")
+		Expect(res.Deleted).To(Equal(1))
+	})
+
+	It("still deletes an unmodified file that was deleted remotely", func() {
+		emptyRemote()
+		o := opts()
+		o.DeleteThreshold = 1
+		res, err := syncer.Pull(context.Background(), o, rem, 1, mpath, &strings.Builder{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Deleted).To(Equal(1))
+		_, statErr := os.Stat(filepath.Join(root, "a.jpg"))
+		Expect(os.IsNotExist(statErr)).To(BeTrue())
 	})
 
 	It("refuses to delete locally beyond the guard threshold", func() {

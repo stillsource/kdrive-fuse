@@ -89,7 +89,9 @@ Mirrors a local directory tree and its kDrive copy. Both `LOCAL` and `REMOTE` ar
 - `LOCAL` — local directory (default: `~/Pictures/FUJI/112_FUJI`)
 - `REMOTE` — path under the drive root (default: `Rémanence`)
 
-By default the sync pushes (local → remote). Add `--pull` to mirror the other way.
+By default the sync pushes (local → remote). Add `--pull` to mirror the other way. A pulled file keeps the remote modification time.
+
+Folders named `.dtrash` (the digiKam trash) or `à trier` are skipped on both sides, at any depth.
 
 ```bash
 # Push local → remote (default):
@@ -118,7 +120,7 @@ kdrive sync --verify
 | `--force` | Override the deletion guard and the drift guards: a file changed on the other side gets overwritten |
 | `--delete-threshold F` | Refuse to delete more than fraction `F` of the tracked files (default `0.20`). `1` allows any deletion and keeps the drift guards, unlike `--force` |
 | `--assume-new` | (push only) Skip the first-run bootstrap; treat every local file as new |
-| `--refresh` | (push only) Re-bootstrap the manifest from a fresh remote index |
+| `--refresh` | (push only) Re-bootstrap the manifest from a fresh remote index; a file deleted on the web is uploaded again |
 | `--verify` | After the run, report local vs remote presence + size differences (also runs with `--dry-run`) |
 | `--jobs N` | Concurrent transfers (default 8) |
 
@@ -190,7 +192,7 @@ kdrive search budget 2025 | cut -f3 | xargs -d '\n' -n1 kdrive share
 
 The kDrive API exposes no content hash for existing files, which is why size + mtime is used as the change signal rather than a checksum. Use `--verify` to confirm presence and size correctness after a push.
 
-On the first push to a non-empty remote (or with `--refresh`), `kdrive sync` bootstraps the manifest from a fresh remote index so existing files are not re-uploaded wholesale.
+On the first push to a non-empty remote (or with `--refresh`), `kdrive sync` bootstraps the manifest from a fresh remote index so existing files are not re-uploaded wholesale. A pull into a folder that already holds the files does the same: an untracked local file of the remote size is adopted, not downloaded again.
 
 `kdrive` also reads the same `KDRIVE_API_TOKEN`, `KDRIVE_DRIVE_ID`, and related `KDRIVE_*` environment variables as the daemon.
 

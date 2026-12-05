@@ -41,6 +41,22 @@ var _ = Describe("Push --refresh", func() {
 		Expect(ok).To(BeTrue())
 		Expect(e.RemoteID).To(Equal(int64(7))) // reconciled from the fresh index
 	})
+
+	It("uploads again a tracked file that was deleted on the web", func() {
+		root := GinkgoT().TempDir()
+		mpath := filepath.Join(GinkgoT().TempDir(), "m.tsv")
+		p := filepath.Join(root, "a.jpg")
+		Expect(os.WriteFile(p, []byte("aaa"), 0o644)).To(Succeed())
+		Expect(os.Chtimes(p, time.Unix(1, 0), time.Unix(1, 0))).To(Succeed())
+		old := manifest.New()
+		old.Set("a.jpg", manifest.Entry{Size: 3, LocalMtime: 1, RemoteID: 7, RemoteMtime: 100})
+		Expect(old.Save(mpath)).To(Succeed())
+		files := &recordingFiles{folders: map[int64][]domain.FileInfo{}} // a.jpg is gone remotely
+
+		res, err := syncer.Push(context.Background(), syncer.PushOptions{LocalRoot: root, Jobs: 2, Refresh: true}, files, 1, mpath, &strings.Builder{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Uploaded).To(Equal(1))
+	})
 })
 
 // Entries with remote id 0, as some old manifests have for files above 16 MB (#47).

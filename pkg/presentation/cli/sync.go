@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -10,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/stillsource/kdrive-fuse/pkg/domain"
 
 	"github.com/stillsource/kdrive-fuse/pkg/appconfig"
 	"github.com/stillsource/kdrive-fuse/pkg/infrastructure/di"
@@ -119,11 +122,21 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 	// context and abort, and the runners stop processing the remaining plan.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	files, rootID, mpath, err := syncBackend(ctx, local, opts.remote, stderr)
+	files, rootID, mpath, err := syncBackend(ctx, local, opts.remote, !opts.dryRun, stderr)
+	if opts.dryRun && errors.Is(err, domain.ErrNotFound) {
+		_, _ = fmt.Fprintf(stdout, "dry-run: remote folder %q does not exist yet; a real run creates it\n", opts.remote)
+		return 0
+	}
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "kdrive sync: %v\n", err)
 		return 1
 	}
+	unlock, err := manifest.Lock(mpath)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "kdrive sync: %v\n", err)
+		return 1
+	}
+	defer unlock()
 
 	if opts.twoWay {
 		// Note: --assume-new, --refresh, and --detect-moves do not apply to --two-way.
@@ -221,16 +234,20 @@ func runVerify(ctx context.Context, local string, files syncer.Remote, rootID in
 }
 
 // syncBackend builds the remote files port, resolves the remote root path to a
-// folder id, and computes the manifest path for a sync run. It is a package var
-// so tests can substitute an in-memory backend.
-var syncBackend = func(ctx context.Context, local, remote string, stderr io.Writer) (syncer.Remote, int64, string, error) {
+// folder id (creating the missing folders when create is set), and computes the
+// manifest path for a sync run. It is a package var so tests can substitute an
+// in-memory backend.
+var syncBackend = func(ctx context.Context, local, remote string, create bool, stderr io.Writer) (syncer.Remote, int64, string, error) {
 	app, err := appconfig.Load(ctx)
 	if err != nil {
 		return nil, 0, "", err
 	}
 	log := app.NewLogger(stderr)
 	files := di.NewContainer(app.DI(log)).Client().Files
-	rootID, err := remoteindex.NewResolver(files, files, app.RootFolderID).Resolve(ctx, remote)
+	rootID, err := remoteindex.ResolveDir(ctx, files, app.RootFolderID, remote)
+	if create && errors.Is(err, domain.ErrNotFound) {
+		rootID, err = remoteindex.NewResolver(files, files, app.RootFolderID).Resolve(ctx, remote)
+	}
 	if err != nil {
 		return nil, 0, "", fmt.Errorf("resolve remote %q: %w", remote, err)
 	}

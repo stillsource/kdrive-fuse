@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/stillsource/kdrive-fuse/pkg/domain"
+	"github.com/stillsource/kdrive-fuse/pkg/infrastructure/manifest"
 	"github.com/stillsource/kdrive-fuse/pkg/service"
 	"github.com/stillsource/kdrive-fuse/pkg/syncer"
 )
@@ -73,7 +75,7 @@ func (f *fakeSyncFiles) DownloadStream(_ context.Context, fileID, _, _ int64) (i
 
 var _ = Describe("runSync with a fake backend", func() {
 	var (
-		orig  func(context.Context, string, string, io.Writer) (syncer.Remote, int64, string, error)
+		orig  func(context.Context, string, string, bool, io.Writer) (syncer.Remote, int64, string, error)
 		root  string
 		mpath string
 		out   *bytes.Buffer
@@ -90,7 +92,7 @@ var _ = Describe("runSync with a fake backend", func() {
 	AfterEach(func() { syncBackend = orig })
 
 	stub := func(r syncer.Remote, mp string) {
-		syncBackend = func(context.Context, string, string, io.Writer) (syncer.Remote, int64, string, error) {
+		syncBackend = func(context.Context, string, string, bool, io.Writer) (syncer.Remote, int64, string, error) {
 			return r, 1, mp, nil
 		}
 	}
@@ -102,6 +104,30 @@ var _ = Describe("runSync with a fake backend", func() {
 		Expect(code).To(Equal(0))
 		Expect(out.String()).To(ContainSubstring("synced: 1 uploaded"))
 		Expect(ff.uploads).To(Equal(1))
+	})
+
+	It("refuses to run while another sync holds the same manifest", func() {
+		ff := &fakeSyncFiles{}
+		stub(ff, mpath)
+		unlock, err := manifest.Lock(mpath)
+		Expect(err).NotTo(HaveOccurred())
+		defer unlock()
+		code := runSync([]string{root, "Remote"}, out, errb)
+		Expect(code).To(Equal(1))
+		Expect(errb.String()).To(ContainSubstring("another kdrive sync"))
+		Expect(ff.uploads).To(Equal(0))
+	})
+
+	It("dry-run does not create a missing remote folder", func() {
+		var create bool
+		syncBackend = func(_ context.Context, _, _ string, c bool, _ io.Writer) (syncer.Remote, int64, string, error) {
+			create = c
+			return nil, 0, "", fmt.Errorf("resolve: %w", domain.ErrNotFound)
+		}
+		code := runSync([]string{"--dry-run", root, "New/Folder"}, out, errb)
+		Expect(code).To(Equal(0))
+		Expect(create).To(BeFalse())
+		Expect(out.String()).To(ContainSubstring("does not exist yet"))
 	})
 
 	It("dry-run prints a plan and uploads nothing", func() {
@@ -179,7 +205,7 @@ var _ = Describe("runSync with a fake backend", func() {
 	)
 
 	It("returns 1 when the backend fails", func() {
-		syncBackend = func(context.Context, string, string, io.Writer) (syncer.Remote, int64, string, error) {
+		syncBackend = func(context.Context, string, string, bool, io.Writer) (syncer.Remote, int64, string, error) {
 			return nil, 0, "", errors.New("no config")
 		}
 		code := runSync([]string{root, "Remote"}, out, errb)
@@ -245,7 +271,7 @@ var _ = Describe("parseSyncFlags", func() {
 
 var _ = Describe("runSync --two-way with a fake backend", func() {
 	var (
-		orig  func(context.Context, string, string, io.Writer) (syncer.Remote, int64, string, error)
+		orig  func(context.Context, string, string, bool, io.Writer) (syncer.Remote, int64, string, error)
 		root  string
 		mpath string
 		out   *bytes.Buffer
@@ -262,7 +288,7 @@ var _ = Describe("runSync --two-way with a fake backend", func() {
 	AfterEach(func() { syncBackend = orig })
 
 	stub := func(r syncer.Remote, mp string) {
-		syncBackend = func(context.Context, string, string, io.Writer) (syncer.Remote, int64, string, error) {
+		syncBackend = func(context.Context, string, string, bool, io.Writer) (syncer.Remote, int64, string, error) {
 			return r, 1, mp, nil
 		}
 	}
