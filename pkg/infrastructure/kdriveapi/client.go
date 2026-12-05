@@ -15,6 +15,7 @@ const (
 const (
 	defaultHTTPTimeout    = 60 * time.Second
 	defaultUploadTimeout  = 2 * time.Minute
+	defaultIdleTimeout    = 60 * time.Second
 	defaultMaxRetries     = 5
 	defaultInitialBackoff = time.Second
 )
@@ -22,8 +23,10 @@ const (
 // Client is the top-level kDrive API client. It groups operations into services
 // (Files, Shares). Safe for concurrent use.
 type Client struct {
-	http              *http.Client // reads (list/stat/download/rename/mkdir/delete)
-	uploadHTTP        *http.Client // uploads: longer timeout for large/slow transfers
+	http              *http.Client  // JSON calls (list/stat/rename/mkdir/delete)
+	stream            *http.Client  // downloads: no total timeout, see headerTimeoutClient
+	uploadHTTP        *http.Client  // uploads: no total timeout either, see headerTimeoutClient
+	idleTimeout       time.Duration // a download body that stalls this long fails
 	log               *slog.Logger
 	baseURL           string
 	uploadBaseURL     string
@@ -38,19 +41,36 @@ type Client struct {
 	Shares *SharesService
 }
 
+// headerTimeoutClient returns a client for transfers of any length.
+// http.Client.Timeout also bounds sending and reading the body, so a big
+// download or upload would fail midway on a slow link. This client bounds
+// only the wait for the response headers, after the request is sent. A
+// download that stalls is cut by its idle timeout (see DownloadStream). A
+// transport that is not an *http.Transport (a test double) gets a total
+// timeout instead.
+func headerTimeoutClient(rt http.RoundTripper, d time.Duration) *http.Client {
+	t, ok := rt.(*http.Transport)
+	if !ok {
+		return &http.Client{Transport: rt, Timeout: d}
+	}
+	t = t.Clone()
+	t.ResponseHeaderTimeout = d
+	return &http.Client{Transport: t}
+}
+
 // New returns a Client scoped to a single drive.
 //
 // token is an OAuth bearer token with the "drive" scope.
 // driveID is the numeric drive identifier (as a string).
 //
 // Options override sensible defaults (stdlib http.Client, production URLs,
-// slog.Default, 3 retries / 1s backoff).
+// slog.Default, 5 retries / 1s backoff).
 func New(token, driveID string, opts ...Option) *Client {
 	c := &Client{
-		http: &http.Client{Timeout: defaultHTTPTimeout},
-		uploadHTTP: &http.Client{
-			Timeout: defaultUploadTimeout,
-		},
+		http:           &http.Client{Timeout: defaultHTTPTimeout},
+		stream:         headerTimeoutClient(http.DefaultTransport, defaultHTTPTimeout),
+		uploadHTTP:     headerTimeoutClient(http.DefaultTransport, defaultUploadTimeout),
+		idleTimeout:    defaultIdleTimeout,
 		log:            slog.Default(),
 		baseURL:        DefaultBaseURL,
 		uploadBaseURL:  DefaultUploadBaseURL,

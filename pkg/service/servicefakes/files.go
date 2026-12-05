@@ -289,6 +289,12 @@ func (f *FilesFake) GetUploadCalls() []service.UploadInput {
 	return append([]service.UploadInput(nil), f.UploadCalls...)
 }
 
+func (f *FilesFake) GetDownloadStreamCalls() []DownloadStreamCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]DownloadStreamCall(nil), f.DownloadStreamCalls...)
+}
+
 func (f *FilesFake) Move(ctx context.Context, fileID, destDirID int64) error {
 	f.mu.Lock()
 	f.MoveCalls = append(f.MoveCalls, MoveCall{FileID: fileID, DestDirID: destDirID})

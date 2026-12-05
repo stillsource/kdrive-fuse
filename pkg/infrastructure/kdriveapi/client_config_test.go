@@ -31,8 +31,13 @@ func TestDefaultClientConfig(t *testing.T) {
 	if c.uploadHTTP == nil {
 		t.Fatal("uploadHTTP is nil")
 	}
-	if c.uploadHTTP.Timeout != 2*time.Minute {
-		t.Errorf("upload client timeout = %v, want 2m", c.uploadHTTP.Timeout)
+	// A total timeout would also bound sending the body: big uploads on a
+	// slow link would fail. Only the wait for the reply is bounded.
+	if c.uploadHTTP.Timeout != 0 {
+		t.Errorf("upload client total timeout = %v, want none", c.uploadHTTP.Timeout)
+	}
+	if got := c.uploadHTTP.Transport.(*http.Transport).ResponseHeaderTimeout; got != 2*time.Minute {
+		t.Errorf("upload header timeout = %v, want 2m", got)
 	}
 	if c.http == c.uploadHTTP {
 		t.Error("read and upload clients should be distinct by default")
@@ -41,8 +46,8 @@ func TestDefaultClientConfig(t *testing.T) {
 
 func TestWithUploadTimeout(t *testing.T) {
 	c := New("tok", "1", WithUploadTimeout(90*time.Second))
-	if c.uploadHTTP.Timeout != 90*time.Second {
-		t.Errorf("upload timeout = %v, want 90s", c.uploadHTTP.Timeout)
+	if got := c.uploadHTTP.Transport.(*http.Transport).ResponseHeaderTimeout; got != 90*time.Second {
+		t.Errorf("upload header timeout = %v, want 90s", got)
 	}
 	// The read client must keep its own (default) timeout.
 	if c.http.Timeout != 60*time.Second {

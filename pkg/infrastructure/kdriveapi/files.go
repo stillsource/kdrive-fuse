@@ -3,6 +3,7 @@ package kdriveapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -119,16 +120,63 @@ func (s *FilesService) DownloadStream(ctx context.Context, fileID, off, length i
 	case off > 0:
 		headers = map[string]string{"Range": fmt.Sprintf("bytes=%d-", off)}
 	}
-	resp, err := s.client.doRaw(ctx, http.MethodGet,
+	ctx, cancel := context.WithCancelCause(ctx)
+	resp, err := s.client.doRaw(ctx, s.client.stream, http.MethodGet,
 		s.client.baseURL+"/"+s.client.driveID+endpoint,
 		"", nil, headers)
 	if err != nil {
+		cancel(nil)
 		return nil, err
 	}
-	if s.client.metrics != nil {
-		return countingReadCloser{resp.Body, s.client.metrics.AddBytesDownloaded}, nil
+	// A 200 to a Range request is the file from byte 0: the caller would
+	// read the wrong bytes.
+	if headers != nil && resp.StatusCode != http.StatusPartialContent {
+		_ = resp.Body.Close()
+		cancel(nil)
+		return nil, scerr.Wrap(domain.ErrServer,
+			scerr.WithDetailf("download range ignored: status %d", resp.StatusCode))
 	}
-	return resp.Body, nil
+	var body io.ReadCloser = cancelOnClose{newIdleReader(ctx, resp.Body, s.client.idleTimeout, cancel), cancel}
+	if s.client.metrics != nil {
+		body = countingReadCloser{body, s.client.metrics.AddBytesDownloaded}
+	}
+	return body, nil
+}
+
+// errStalled is the cause of a transfer cut by an idleReader.
+var errStalled = errors.New("transfer stalled")
+
+// idleReader cancels its request when no byte goes through it for d, so a
+// stalled transfer fails instead of hanging. It stops watching at EOF.
+type idleReader struct {
+	io.ReadCloser
+	ctx   context.Context
+	timer *time.Timer
+	d     time.Duration
+}
+
+func newIdleReader(ctx context.Context, rc io.ReadCloser, d time.Duration, cancel context.CancelCauseFunc) *idleReader {
+	timer := time.AfterFunc(d, func() { cancel(errStalled) })
+	return &idleReader{ReadCloser: rc, ctx: ctx, timer: timer, d: d}
+}
+
+func (r *idleReader) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if n > 0 {
+		r.timer.Reset(r.d)
+	}
+	if err != nil {
+		r.timer.Stop()
+		err = stalledErr(r.ctx, err)
+	}
+	return n, err
+}
+
+// Close stops watching. It leaves the context alone: the transport closes a
+// request body before the response is read.
+func (r *idleReader) Close() error {
+	r.timer.Stop()
+	return r.ReadCloser.Close()
 }
 
 // modifiedOrNow returns modifiedAt, or now when it is not set.
@@ -137,6 +185,46 @@ func modifiedOrNow(modifiedAt, now int64) int64 {
 		return modifiedAt
 	}
 	return now
+}
+
+// doUpload sends req on the upload client. ResponseHeaderTimeout only starts
+// once the body is sent, so the body goes through an idleReader: a server
+// that stops reading it fails the request instead of hanging it.
+func (c *Client) doUpload(req *http.Request) (*http.Response, error) {
+	if req.Body == nil || req.Body == http.NoBody {
+		return c.uploadHTTP.Do(req)
+	}
+	ctx, cancel := context.WithCancelCause(req.Context())
+	req = req.WithContext(ctx)
+	req.Body = newIdleReader(ctx, req.Body, c.idleTimeout, cancel)
+	resp, err := c.uploadHTTP.Do(req)
+	if err != nil {
+		err = stalledErr(ctx, err)
+		cancel(nil)
+		return nil, err
+	}
+	resp.Body = cancelOnClose{resp.Body, cancel}
+	return resp, nil
+}
+
+// cancelOnClose releases the request context of a response once it is read.
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelCauseFunc
+}
+
+func (c cancelOnClose) Close() error {
+	err := c.ReadCloser.Close()
+	c.cancel(nil)
+	return err
+}
+
+// stalledErr names the stall when an idleReader cut the request.
+func stalledErr(ctx context.Context, err error) error {
+	if errors.Is(context.Cause(ctx), errStalled) {
+		return fmt.Errorf("%w (%v)", errStalled, err)
+	}
+	return err
 }
 
 // conflictMode returns a valid kDrive upload conflict value, defaulting to
@@ -236,7 +324,11 @@ func (s *FilesService) Upload(ctx context.Context, in service.UploadInput) (doma
 		// retry. Without NopCloser, a transient 5xx/429 leaves the body (e.g. the
 		// writeHandle's *os.File) closed, and the retry fails with
 		// "seek: file already closed". NopCloser keeps the caller's body open.
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, io.NopCloser(in.Body))
+		var body io.Reader = io.NopCloser(in.Body)
+		if in.Size == 0 {
+			body = http.NoBody // anything else goes out chunked, which the API rejects
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, body)
 		if err != nil {
 			return domain.FileInfo{}, scerr.Wrap(domain.ErrValidation, scerr.WithDetailf("build upload req: %v", err))
 		}
@@ -244,10 +336,10 @@ func (s *FilesService) Upload(ctx context.Context, in service.UploadInput) (doma
 		req.Header.Set("Content-Type", "application/octet-stream")
 		req.ContentLength = in.Size
 
-		resp, err := s.client.uploadHTTP.Do(req)
+		resp, err := s.client.doUpload(req)
 		if err != nil {
 			lastErr = err
-			if !isRetryableError(err) {
+			if !isRetryableError(ctx, err, false) {
 				return domain.FileInfo{}, scerr.Wrap(domain.ErrServer,
 					scerr.WithDetail("upload transport"),
 					scerr.CausedBy(err),
