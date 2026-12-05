@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"sync"
 	"sync/atomic"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -15,12 +16,15 @@ import (
 
 // fakeSink is a minimal metricsSink for tests.
 type fakeSink struct {
+	mu         sync.Mutex // the chunks of an upload session report in parallel
 	requests   []struct{ method, status string }
 	uploaded   int64
 	downloaded int64
 }
 
 func (f *fakeSink) ObserveRequest(method, status string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.requests = append(f.requests, struct{ method, status string }{method, status})
 }
 
@@ -48,6 +52,18 @@ var _ = Describe("Client metrics", func() {
 		Expect(sink.requests).To(HaveLen(1))
 		Expect(sink.requests[0].method).To(Equal("GET"))
 		Expect(sink.requests[0].status).To(Equal("200"))
+	})
+
+	It("records an upload", func() {
+		fx.Mux.HandleFunc("/2/drive/1234/upload", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			writeJSON(w, 200, `{"data":{"id":9,"name":"a.txt","type":"file","size":3}}`)
+		})
+		_, err := fx.Client.Files.Upload(ctx, service.UploadInput{
+			ParentID: 1, Name: "a.txt", Body: bytes.NewReader([]byte("abc")), Size: 3,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sink.requests).To(ConsistOf(struct{ method, status string }{"POST", "200"}))
 	})
 
 	It("records a 404 response", func() {
