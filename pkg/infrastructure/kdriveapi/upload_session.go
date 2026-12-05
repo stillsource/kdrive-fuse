@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -311,12 +312,17 @@ func (s *FilesService) doSessionAttempt(ctx context.Context, build func() (*http
 	for attempt := 0; attempt <= s.client.maxRetries; attempt++ {
 		if attempt > 0 {
 			if err := sleepCtx(ctx, backoff); err != nil {
+				s.client.observe(http.MethodPost, "error")
 				return nil, err
 			}
 			backoff *= 2
 		}
 		req, err := build()
 		if err != nil {
+			s.client.observe(http.MethodPost, "error")
+			if errors.Is(err, domain.ErrServer) {
+				return nil, err // a local I/O failure, such as a body seek
+			}
 			return nil, scerr.Wrap(domain.ErrValidation, scerr.WithDetailf("build %s req: %v", op, err))
 		}
 		resp, err := s.client.doUpload(req)

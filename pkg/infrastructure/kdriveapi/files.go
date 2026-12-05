@@ -280,7 +280,7 @@ func (s *FilesService) Upload(ctx context.Context, in service.UploadInput) (doma
 	// *os.File) after an attempt, which would break the retry.
 	resp, err := s.doSessionAttempt(ctx, func() (*http.Request, error) {
 		if _, err := in.Body.Seek(0, io.SeekStart); err != nil {
-			return nil, fmt.Errorf("seek upload body: %w", err)
+			return nil, scerr.Wrap(domain.ErrServer, scerr.WithDetail("seek upload body"), scerr.CausedBy(err))
 		}
 		var body io.Reader = io.NopCloser(in.Body)
 		if in.Size == 0 {
