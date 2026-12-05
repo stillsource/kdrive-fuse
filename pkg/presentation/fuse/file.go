@@ -296,8 +296,8 @@ var _ fs.FileReleaser = (*writeHandle)(nil)
 // openWrites counts the write handles not released yet.
 var openWrites atomic.Int64
 
-// OpenWrites returns the number of files open for writing whose content may
-// not be committed yet. A stop waits for it to reach zero.
+// OpenWrites returns the number of write handles not released yet. A stop
+// waits for it to reach zero, so a file still open for writing delays it.
 func OpenWrites() int64 { return openWrites.Load() }
 
 // UploadTempPrefix starts the name of every working file of an open write.
