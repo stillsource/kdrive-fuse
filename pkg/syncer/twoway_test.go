@@ -206,6 +206,31 @@ var _ = Describe("TwoWay", func() {
 		Expect(files.uploads).To(BeEmpty())
 	})
 
+	It("adopts a new file present on both sides with the same size, on a later run too", func() {
+		m := manifest.New()
+		m.Set("ok.jpg", manifest.Entry{Size: 5, LocalMtime: 100, RemoteID: 30, RemoteMtime: 200})
+		saveManifest(m, mpath)
+
+		writeTempFileWithMtime(root, "ok.jpg", "hello", 100)
+		writeTempFile(root, "new.jpg", "brand new") // also copied to the drive through the mount
+		files.folders[1] = []domain.FileInfo{
+			{ID: 30, Name: "ok.jpg", Type: domain.FileTypeFile, Size: 5, LastModifiedAt: 200},
+			{ID: 31, Name: "new.jpg", Type: domain.FileTypeFile, Size: 9, LastModifiedAt: 300},
+		}
+		files.byID[30], files.byID[31] = files.folders[1][0], files.folders[1][1]
+
+		opts := syncer.TwoWayOptions{LocalRoot: root, Jobs: 1, DeleteThreshold: 0.5}
+		res, err := syncer.TwoWay(context.Background(), opts, files, 1, mpath, out)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Conflicts).To(Equal(0))
+		Expect(res.Pushed + res.Pulled).To(Equal(0))
+		saved, err := manifest.Load(mpath)
+		Expect(err).NotTo(HaveOccurred())
+		e, ok := saved.Get("new.jpg")
+		Expect(ok).To(BeTrue())
+		Expect(e.RemoteID).To(Equal(int64(31)))
+	})
+
 	It("reports conflicts == 0 and no conflict line when there are no conflicts", func() {
 		m := manifest.New()
 		m.Set("ok.jpg", manifest.Entry{Size: 5, LocalMtime: 100, RemoteID: 30, RemoteMtime: 200})
@@ -325,7 +350,7 @@ var _ = Describe("TwoWay", func() {
 
 	// D: first-run divergence → conflict (not silent push)
 	It("first-run with same path but different sizes surfaces a conflict, not a push", func() {
-		// Empty manifest — seedSynced should leave differing-size file unseeded.
+		// Empty manifest — adoptSameSize leaves differing-size file unseeded.
 		m := manifest.New()
 		saveManifest(m, mpath)
 
