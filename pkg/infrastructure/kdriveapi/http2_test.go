@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -41,5 +42,30 @@ var _ = Describe("an upload over HTTP/2", func() {
 		})
 		Expect(err).To(HaveOccurred())
 		Expect(calls.Load()).To(Equal(int32(1)))
+	})
+})
+
+var _ = Describe("a TLS handshake timeout", func() {
+	It("is retried on a POST: nothing reached the server", func() {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(ln.Close)
+		done := make(chan struct{})
+		DeferCleanup(func() { close(done) })
+		go func() { // accept and never speak TLS
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			<-done
+			_ = c.Close()
+		}()
+		hc := &http.Client{Transport: &http.Transport{TLSHandshakeTimeout: 50 * time.Millisecond}}
+		resp, err := hc.Post("https://"+ln.Addr().String(), "text/plain", nil)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		Expect(err).To(MatchError(ContainSubstring("TLS handshake timeout")))
+		Expect(isRetryableError(context.Background(), err, false)).To(BeTrue())
 	})
 })
