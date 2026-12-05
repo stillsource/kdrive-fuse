@@ -192,7 +192,7 @@ Cache invalidation is implicit: a remote mtime change produces a different cache
 5. **Commit** (the `CommitWrite` use case: `FileWriter.Upload` → patch `FileNode.info` → invalidate parent dir cache in `DirCache`) happens once the content is final: on a `Flush` that follows a `Write` (so `close()` surfaces upload errors), or on `Release` as a safety net (writes after the last flush). A handle never written is not uploaded, so `touch new` and `: > existing` do not persist. A `Flush` before any write is a no-op. A write after a commit marks the handle dirty again, and the next commit edits the file by its id (no `name (1)` duplicate)
 6. `Release` → commit if still pending, then close + remove the working file
 
-Each commit is single-shot (whole file buffered, capped at 100 MB in practice). Transient failures (429 / 5xx / transport errors) are retried with exponential backoff: the body is an `io.ReadSeeker` rewound before each attempt. A non-transient 4xx (e.g. hash mismatch) fails fast without retry. Because the commit waits for a write (or `Release`), it is immune to the kernel sending FLUSH before the WRITEs on a truncating rewrite.
+Each commit uploads the whole working file: in one request up to 16 MiB, through a chunked upload session above. Transient failures (429 / 5xx / transport errors) are retried with exponential backoff: the body is an `io.ReadSeeker` rewound before each attempt. A non-transient 4xx (e.g. hash mismatch) fails fast without retry. Because the commit waits for a write (or `Release`), it is immune to the kernel sending FLUSH before the WRITEs on a truncating rewrite.
 
 ### Data flow — delete
 

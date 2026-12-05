@@ -2,7 +2,7 @@
 #
 # Install:
 #   mkdir -p ~/.config/systemd/user
-#   cp docs/kdrive-vfs.service ~/.config/systemd/user/
+#   cp examples/kdrive-vfs.service ~/.config/systemd/user/
 #   # put KDRIVE_API_TOKEN / KDRIVE_DRIVE_ID / KDRIVE_MOUNT in the EnvironmentFile below:
 #   mkdir -p ~/.config/kdrive-fuse && $EDITOR ~/.config/kdrive-fuse/env
 #   systemctl --user daemon-reload
