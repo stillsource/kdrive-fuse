@@ -84,24 +84,6 @@ func (s *FilesService) Stat(ctx context.Context, fileID int64) (domain.FileInfo,
 	return resp.Data, nil
 }
 
-// Download fetches the full content of a file into memory.
-// Small files only; for large files use DownloadStream.
-func (s *FilesService) Download(ctx context.Context, fileID int64) ([]byte, error) {
-	rc, err := s.DownloadStream(ctx, fileID, 0, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer rc.Close() //nolint:errcheck // cleanup only
-	data, err := io.ReadAll(rc)
-	if err != nil {
-		return nil, scerr.Wrap(domain.ErrServer,
-			scerr.WithDetailf("read download body: %v", err),
-			scerr.CausedBy(err),
-		)
-	}
-	return data, nil
-}
-
 // DownloadStream returns a streaming reader for file content.
 // If length > 0, requests Range bytes=off-(off+length-1).
 // If length == 0 and off > 0, requests Range bytes=off-.

@@ -18,7 +18,6 @@ type FilesFake struct {
 	// Stubs — if non-nil, handle every call for that method.
 	ListStub           func(ctx context.Context, folderID int64) ([]domain.FileInfo, error)
 	StatStub           func(ctx context.Context, fileID int64) (domain.FileInfo, error)
-	DownloadStub       func(ctx context.Context, fileID int64) ([]byte, error)
 	DownloadStreamStub func(ctx context.Context, fileID, off, length int64) (io.ReadCloser, error)
 	UploadStub         func(ctx context.Context, in service.UploadInput) (domain.FileInfo, error)
 	MkdirStub          func(ctx context.Context, parentID int64, name string) (domain.FileInfo, error)
@@ -30,7 +29,6 @@ type FilesFake struct {
 	// Results — keyed by the primary identifier.
 	ListResults           map[int64]ListResult
 	StatResults           map[int64]StatResult
-	DownloadResults       map[int64]DownloadResult
 	DownloadStreamResults map[int64]DownloadStreamResult
 	UploadResults         map[string]UploadResult // keyed by Name (or "id:N" for edit mode)
 	MkdirResults          map[string]MkdirResult  // keyed by "parentID/name"
@@ -42,7 +40,6 @@ type FilesFake struct {
 	// Calls — inspected by tests.
 	ListCalls           []ListCall
 	StatCalls           []int64
-	DownloadCalls       []int64
 	DownloadStreamCalls []DownloadStreamCall
 	UploadCalls         []service.UploadInput
 	MkdirCalls          []MkdirCall
@@ -60,11 +57,6 @@ type ListResult struct {
 
 type StatResult struct {
 	Info domain.FileInfo
-	Err  error
-}
-
-type DownloadResult struct {
-	Data []byte
 	Err  error
 }
 
@@ -145,21 +137,6 @@ func (f *FilesFake) Stat(ctx context.Context, fileID int64) (domain.FileInfo, er
 		return res.Info, res.Err
 	}
 	return domain.FileInfo{}, nil
-}
-
-func (f *FilesFake) Download(ctx context.Context, fileID int64) ([]byte, error) {
-	f.mu.Lock()
-	f.DownloadCalls = append(f.DownloadCalls, fileID)
-	stub := f.DownloadStub
-	res, ok := f.DownloadResults[fileID]
-	f.mu.Unlock()
-	if stub != nil {
-		return stub(ctx, fileID)
-	}
-	if ok {
-		return res.Data, res.Err
-	}
-	return nil, nil
 }
 
 func (f *FilesFake) DownloadStream(ctx context.Context, fileID, off, length int64) (io.ReadCloser, error) {

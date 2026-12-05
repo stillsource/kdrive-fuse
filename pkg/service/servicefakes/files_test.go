@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -58,13 +59,6 @@ var _ = Describe("FilesFake", func() {
 		f.StatResults = map[int64]servicefakes.StatResult{1: {Err: boom}}
 		_, err := f.Stat(ctx, 1)
 		Expect(err).To(Equal(boom))
-	})
-
-	It("Download uses Results", func() {
-		f.DownloadResults = map[int64]servicefakes.DownloadResult{1: {Data: []byte("abc")}}
-		got, err := f.Download(ctx, 1)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(string(got)).To(Equal("abc"))
 	})
 
 	It("DownloadStream wraps bytes in a ReadCloser", func() {
@@ -130,10 +124,13 @@ var _ = Describe("FilesFake", func() {
 	})
 
 	It("Stubs take precedence over Results maps for every method", func() {
-		f.DownloadStub = func(_ context.Context, id int64) ([]byte, error) { return []byte("stubbed"), nil }
-		f.DownloadResults = map[int64]servicefakes.DownloadResult{1: {Data: []byte("results")}}
-		got, err := f.Download(ctx, 1)
+		f.DownloadStreamStub = func(context.Context, int64, int64, int64) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader("stubbed")), nil
+		}
+		f.DownloadStreamResults = map[int64]servicefakes.DownloadStreamResult{1: {Data: []byte("results")}}
+		rc, err := f.DownloadStream(ctx, 1, 0, 0)
 		Expect(err).NotTo(HaveOccurred())
+		got, _ := io.ReadAll(rc)
 		Expect(string(got)).To(Equal("stubbed"))
 	})
 })

@@ -203,7 +203,7 @@ On the first push to a non-empty remote (or with `--refresh`), `kdrive sync` boo
 |---|---|---|
 | List dir | ✅ | pages until exhausted |
 | Stat | ✅ | |
-| Download | ✅ | full + range stream |
+| Download | ✅ | range stream |
 | Upload | ✅ | single-shot ≤ 16 MB, parallel chunked session > 16 MB; retries transient failures |
 | Mkdir | ✅ | |
 | Delete | ✅ | soft-delete (trashable, recoverable) |

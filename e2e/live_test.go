@@ -76,7 +76,10 @@ var _ = Describe("against the real kDrive API", Label("live"), Ordered, func() {
 	download := func(rel string) []byte {
 		e, ok := index()[rel]
 		Expect(ok).To(BeTrue(), "%s is missing on kDrive", rel)
-		data, err := client.Files.Download(ctx, e.ID)
+		rc, err := client.Files.DownloadStream(ctx, e.ID, 0, 0)
+		Expect(err).NotTo(HaveOccurred())
+		defer rc.Close() //nolint:errcheck // test cleanup
+		data, err := io.ReadAll(rc)
 		Expect(err).NotTo(HaveOccurred())
 		return data
 	}
