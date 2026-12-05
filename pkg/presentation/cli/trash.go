@@ -140,8 +140,8 @@ func runTrashPurge(args []string, stdout, stderr io.Writer) int {
 
 	positional, hasYes := splitYes(args)
 
-	if len(positional) == 0 {
-		_, _ = fmt.Fprintf(stderr, "kdrive trash: purge requires a FILE_ID argument\n\n%s", trashUsage)
+	if len(positional) != 1 {
+		_, _ = fmt.Fprintf(stderr, "kdrive trash: purge requires exactly one FILE_ID argument\n\n%s", trashUsage)
 		return 2
 	}
 

@@ -97,7 +97,7 @@ func kdrive(srv api, home string, args ...string) (string, string, int) {
 	cmd := exec.CommandContext(ctx, filepath.Join(binDir, "kdrive"), args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	cmd.Env = env(srv, home)
-	cmd.Dir = home // keep a .env of the repo out of the way
+	cmd.Dir = home
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()

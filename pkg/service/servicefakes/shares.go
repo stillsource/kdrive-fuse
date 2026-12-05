@@ -15,6 +15,9 @@ type SharesFake struct {
 	PublishStub    func(ctx context.Context, fileID int64) (domain.ShareInfo, error)
 	PublishResults map[int64]PublishResult
 	PublishCalls   []int64
+
+	RevokeErr   error
+	RevokeCalls []int64
 }
 
 type PublishResult struct {
@@ -37,4 +40,11 @@ func (f *SharesFake) Publish(ctx context.Context, fileID int64) (domain.ShareInf
 		return res.Info, res.Err
 	}
 	return domain.ShareInfo{}, nil
+}
+
+func (f *SharesFake) Revoke(_ context.Context, fileID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.RevokeCalls = append(f.RevokeCalls, fileID)
+	return f.RevokeErr
 }

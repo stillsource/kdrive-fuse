@@ -17,11 +17,12 @@ import (
 const shareUsage = `kdrive share — print the public share URL for a file.
 
 Usage:
-  kdrive share REMOTE_PATH
+  kdrive share [--revoke] REMOTE_PATH
 
   REMOTE_PATH  path to the file under the drive root (e.g. "Photos/2024/cat.jpg")
 
 Flags:
+  --revoke    delete the public link instead (no error if there is none)
   -h, --help  show this help
 `
 
@@ -38,19 +39,25 @@ var shareBackend = func(ctx context.Context, stderr io.Writer) (service.Sharer, 
 
 // runShare is the "share" subcommand entry point.
 func runShare(args []string, stdout, stderr io.Writer) int {
-	// Handle help flags before any other argument processing.
+	var revoke bool
+	var positional []string
 	for _, a := range args {
-		if a == "-h" || a == "--help" {
+		switch a {
+		case "-h", "--help":
 			_, _ = fmt.Fprint(stdout, shareUsage)
 			return 0
+		case "--revoke":
+			revoke = true
+		default:
+			positional = append(positional, a)
 		}
 	}
 
-	if len(args) != 1 {
+	if len(positional) != 1 {
 		_, _ = fmt.Fprintf(stderr, "kdrive share: expected exactly one REMOTE_PATH argument\n\n%s", shareUsage)
 		return 2
 	}
-	remotePath := args[0]
+	remotePath := positional[0]
 
 	ctx := context.Background()
 	sharer, lister, rootID, err := shareBackend(ctx, stderr)
@@ -63,6 +70,14 @@ func runShare(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "kdrive share: %v\n", err)
 		return 1
+	}
+
+	if revoke {
+		if err := usecase.NewRevokeShare(sharer).Execute(ctx, fileID); err != nil {
+			_, _ = fmt.Fprintf(stderr, "kdrive share: %v\n", err)
+			return 1
+		}
+		return 0
 	}
 
 	info, err := usecase.NewShareFile(sharer).Execute(ctx, fileID)

@@ -105,3 +105,35 @@ var _ = Describe("SharesService.Publish", func() {
 		Expect(errors.Is(err, domain.ErrValidation)).To(BeTrue())
 	})
 })
+
+var _ = Describe("SharesService.Revoke", func() {
+	var fx *testFixture
+	var ctx context.Context
+
+	BeforeEach(func() {
+		fx = newTestFixture()
+		ctx = context.Background()
+		DeferCleanup(fx.Server.Close)
+	})
+
+	It("deletes the link", func() {
+		var method string
+		fx.Mux.HandleFunc("/2/drive/1234/files/5/link", func(w http.ResponseWriter, r *http.Request) {
+			method = r.Method
+			writeJSON(w, 200, `{"result":"success","data":true}`)
+		})
+		Expect(fx.Client.Shares.Revoke(ctx, 5)).To(Succeed())
+		Expect(method).To(Equal(http.MethodDelete))
+	})
+
+	It("succeeds when the file has no link", func() {
+		fx.Mux.HandleFunc("/2/drive/1234/files/5/link", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, 404, `{"result":"error","error":{"code":"object_not_found"}}`)
+		})
+		Expect(fx.Client.Shares.Revoke(ctx, 5)).To(Succeed())
+	})
+
+	It("rejects invalid file id", func() {
+		Expect(errors.Is(fx.Client.Shares.Revoke(ctx, 0), domain.ErrValidation)).To(BeTrue())
+	})
+})

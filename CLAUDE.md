@@ -55,7 +55,7 @@ pkg/domain/                     canonical, dependency-free core — imports noth
 pkg/service/                    the ports — the interfaces the use cases depend on (the "what", not the "how")
 ├── file.go                     FileReader / FileWriter / FileManager
 ├── cache.go                    ContentCache (disk-backed file content)
-├── sharer.go                   Sharer (public-link creation)
+├── sharer.go                   Sharer (public link: create, revoke)
 ├── upload_input.go             UploadInput (the write request DTO)
 └── servicefakes/               in-memory fakes for FileReader/FileWriter/FileManager/Sharer (stub/results/calls)
 pkg/usecase/                    application logic — one type per operation, wired over service ports
@@ -64,7 +64,7 @@ pkg/usecase/                    application logic — one type per operation, wi
 ├── seed_content.go             SeedContent (lazy pull of remote content for edits)
 ├── commit_write.go             CommitWrite (upload + parent-cache invalidate)
 ├── delete_entry.go             DeleteEntry, rename_entry.go RenameEntry, make_dir.go MakeDir
-└── share_file.go               ShareFile (wired into `kdrive share` CLI subcommand)
+└── share_file.go               ShareFile, RevokeShare (the `kdrive share` CLI subcommand)
 pkg/appconfig/                  shared KDRIVE_* env loader used by both binaries
 └── appconfig.go                Config + Load; Config.DI(logger) produces a di.Config
 pkg/infrastructure/             the adapters — concrete implementations of the service ports
@@ -76,7 +76,7 @@ pkg/infrastructure/             the adapters — concrete implementations of the
 │   ├── ports.go                the service interfaces the client satisfies
 │   ├── files.go                *FilesService (List, Stat, Download, DownloadStream, Upload, Mkdir, Delete, Rename, Move, SetModifiedAt)
 │   ├── trash.go                *FilesService trash methods (ListTrash, RestoreTrash, PurgeTrash, EmptyTrash)
-│   ├── shares.go               *SharesService (Publish)
+│   ├── shares.go               *SharesService (Publish, Revoke)
 │   ├── errors.go               HTTP-status → domain-sentinel mapping
 │   └── internal/hash/xxh3.go   xxh3-64 + "xxh3:" prefix for upload hashing
 ├── listingcache/memory.go      DirCache — TTL cache for directory listings; NewDirCache(ttl)
@@ -136,7 +136,7 @@ cmd/kdrive/                     CLI binary entry point
 
 - **Clean architecture / ports & adapters**: `pkg/usecase` types depend only on the `pkg/service` interfaces (ports), never on `kdriveapi` directly. `pkg/infrastructure/kdriveapi` is one adapter that satisfies those ports; swapping the backend means writing a new adapter, not touching use cases.
 - **Composition roots**: `pkg/infrastructure/di` is the application composition root — `NewContainer(Config)` builds and memoizes the whole graph (API client → content cache → FUSE filesystem → root node) with lazy getters. It delegates the use-case wiring to `fuse.NewKDriveFS`, which is the FUSE composition root that constructs the listing cache and every use case over the client + content cache. `main.go` just fills a `di.Config` and asks for `RootNode()`.
-- **Shared config**: `pkg/appconfig` provides a single `Load()` function that both `cmd/kdrive-fuse` and `cmd/kdrive` use to read the shared `KDRIVE_*` env vars. `Load()` first auto-loads a `.env` file — the working-directory `.env`, or the path in `KDRIVE_ENV_FILE` — via a tiny stdlib parser (`dotenv.go`, systemd `EnvironmentFile` style: `KEY=VALUE`, `#` comments, optional `export`/quotes, values literal so no inline-comment stripping), then composes `envconfig.MultiLookuper(OsLookuper(), MapLookuper(fileVars))` so **real env vars always win over the file**. A missing default `.env` is fine; a missing explicit `KDRIVE_ENV_FILE` is an error. The daemon additionally loads `cmd/kdrive-fuse/config.LoadFUSE()` for `KDRIVE_MOUNT`, which is mount-specific and not needed by the CLI.
+- **Shared config**: `pkg/appconfig` provides a single `Load()` function that both `cmd/kdrive-fuse` and `cmd/kdrive` use to read the shared `KDRIVE_*` env vars. `Load()` first auto-loads an env file (`$XDG_CONFIG_HOME/kdrive-fuse/env`, the systemd unit's file, or the path in `KDRIVE_ENV_FILE`; never a working-directory `.env`, which a planted file could use to redirect the token) via a tiny stdlib parser (`dotenv.go`, systemd `EnvironmentFile` style: `KEY=VALUE`, `#` comments, optional `export`/quotes, values literal so no inline-comment stripping), then composes `envconfig.MultiLookuper(OsLookuper(), MapLookuper(fileVars))` so **real env vars always win over the file**. A missing default file is fine; a missing explicit `KDRIVE_ENV_FILE` is an error. `Load` then refuses an empty token and a base URL that is not https (plain http only to a loopback host). The daemon additionally loads `cmd/kdrive-fuse/config.LoadFUSE()` for `KDRIVE_MOUNT`, which is mount-specific and not needed by the CLI.
 - **Services pattern** (inspired by `google/go-github`) inside the API adapter: `client.Files.List(ctx, id)`, `client.Shares.Publish(ctx, id)`.
 - **Functional options** (inspired by `slack-go`): `kdriveapi.New(token, driveID, WithBaseURL(...), WithLogger(...), ...)`.
 - **Typed errors with `scality/go-errors`** in `pkg/domain`: sentinels + automatic stack traces + structured properties. Callers check with `errors.Is(err, domain.ErrNotFound)`.
@@ -146,9 +146,9 @@ The DI container builds the graph once at boot, so every flow below runs through
 
 ### kdrive CLI / sync / share
 
-`cmd/kdrive` is a command-line companion to the FUSE daemon. `pkg/presentation/cli.Run` dispatches subcommands: `sync` and `share`.
+`cmd/kdrive` is a command-line companion to the FUSE daemon. `pkg/presentation/cli.Run` dispatches subcommands: `sync`, `share`, `trash` and `search`.
 
-**`kdrive share REMOTE_PATH`** resolves a path under the drive root to a file ID (read-only listing via `remoteindex.Lister` — never creates directories), calls `usecase.NewShareFile(sharer).Execute(ctx, fileID)` which wraps `service.Sharer.Publish`, and prints `domain.ShareInfo.ShareURL` to stdout. The backend seam (`shareBackend` package var) mirrors the `syncBackend` pattern so tests can inject fakes. Intermediate segments must be directories; the final segment must be a non-directory file.
+**`kdrive share REMOTE_PATH`** resolves a path under the drive root to a file ID (read-only listing via `remoteindex.Lister` — never creates directories), calls `usecase.NewShareFile(sharer).Execute(ctx, fileID)` which wraps `service.Sharer.Publish`, and prints `domain.ShareInfo.ShareURL` to stdout. The backend seam (`shareBackend` package var) mirrors the `syncBackend` pattern so tests can inject fakes. Intermediate segments must be directories; the final segment must be a non-directory file. With `--revoke`, it calls `usecase.RevokeShare` instead (`Sharer.Revoke`, a `DELETE` on the link; no link counts as done) and prints nothing.
 
 **`kdrive trash`** manages the kDrive trash via four subcommands: `list` (pages all trashed items, prints id/name/size), `restore <FILE_ID>` (POST /trash/{id}/restore), `purge <FILE_ID> --yes` (DELETE /trash/{id}, permanent), `empty --yes` (DELETE /trash, permanent). Destructive operations (`purge`, `empty`) require `--yes` or exit 1 with an irreversibility warning. The `trashBackend` package-var seam and `trasher` interface (in `trash.go`) follow the same pattern as `shareBackend`/`syncBackend`. Backed by four new methods on `*kdriveapi.FilesService`: `ListTrash`, `RestoreTrash`, `PurgeTrash`, `EmptyTrash` (in `pkg/infrastructure/kdriveapi/trash.go`).
 

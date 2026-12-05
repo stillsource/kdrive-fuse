@@ -75,6 +75,29 @@ var _ = Describe("runShare with a fake backend", func() {
 		Expect(sharer.PublishCalls).To(ConsistOf(int64(3)))
 	})
 
+	It("revokes the link with --revoke and prints nothing", func() {
+		restore := stubShareBackend(sharer, files, 1)
+		defer restore()
+
+		code := runShare([]string{"--revoke", "dir/foo.jpg"}, out, errb)
+
+		Expect(code).To(Equal(0))
+		Expect(out.String()).To(BeEmpty())
+		Expect(sharer.RevokeCalls).To(ConsistOf(int64(3)))
+		Expect(sharer.PublishCalls).To(BeEmpty())
+	})
+
+	It("returns 1 when a Revoke error occurs", func() {
+		restore := stubShareBackend(sharer, files, 1)
+		defer restore()
+		sharer.RevokeErr = errors.New("revoke boom")
+
+		code := runShare([]string{"dir/foo.jpg", "--revoke"}, out, errb)
+
+		Expect(code).To(Equal(1))
+		Expect(errb.String()).To(ContainSubstring("revoke boom"))
+	})
+
 	It("resolves a top-level file and prints the share URL", func() {
 		restore := stubShareBackend(sharer, files, 1)
 		defer restore()

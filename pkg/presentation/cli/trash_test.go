@@ -189,6 +189,17 @@ var _ = Describe("runTrash purge subcommand", func() {
 		Expect(fake.purgeCalls).To(ConsistOf(int64(55)))
 	})
 
+	It("refuses several ids instead of purging only the first", func() {
+		restore := stubTrashBackend(fake)
+		defer restore()
+
+		code := runTrash([]string{"purge", "1", "2", "--yes"}, out, errb)
+
+		Expect(code).To(Equal(2))
+		Expect(errb.String()).To(ContainSubstring("exactly one FILE_ID"))
+		Expect(fake.purgeCalls).To(BeEmpty())
+	})
+
 	It("also accepts --yes before the id", func() {
 		restore := stubTrashBackend(fake)
 		defer restore()
