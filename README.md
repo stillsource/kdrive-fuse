@@ -113,7 +113,8 @@ kdrive sync --verify
 | `--pull` | Mirror remote → local instead of local → remote |
 | `--dry-run` | Classify and print the plan; change nothing |
 | `--no-delete` | Never delete on the destination |
-| `--force` | Override the deletion guard (and, on pull, the local-drift guard) |
+| `--force` | Override the deletion guard and the drift guards: a file changed on the other side gets overwritten |
+| `--delete-threshold F` | Refuse to delete more than fraction `F` of the tracked files (default `0.20`). `1` allows any deletion and keeps the drift guards, unlike `--force` |
 | `--assume-new` | (push only) Skip the first-run bootstrap; treat every local file as new |
 | `--refresh` | (push only) Re-bootstrap the manifest from a fresh remote index |
 | `--verify` | After the run, report local vs remote presence + size differences (also runs with `--dry-run`) |
@@ -168,20 +169,18 @@ kdrive trash empty --yes
 ### search
 
 ```
-kdrive search QUERY...
+kdrive search [--path SUBDIR] TERM...
 ```
 
-Full-text search across the drive without a FUSE mount. One or more words are joined with spaces and sent as the search query. Matching files are printed to stdout (one per line: id, name, size), so the ids can be piped directly to `kdrive share` or `kdrive trash`.
+Finds files by name without a FUSE mount. A file matches when its path (folders and name) contains every term, ignoring case. This is a local filter: the command lists the tree, because the API search is not a reliable name filter. `--path` limits the walk to a subtree, which is much faster on a large drive. Each match prints as `<tab>id<tab>path<tab>(size bytes)`, sorted by path.
 
 ```bash
-# Search for a file by name or content:
 kdrive search annual report
+kdrive search --path Photos/2025 beach
 
-# Pipe to share:
-kdrive search budget 2025 | awk '{print $1}' | xargs -I{} kdrive share {}
+# Share every match (the path is the third tab-separated field):
+kdrive search budget 2025 | cut -f3 | xargs -d '\n' -n1 kdrive share
 ```
-
-**Note on endpoints:** the Infomaniak Android app uses a v3 path (`GET /3/drive/{id}/files/search`); this client appends `/files/search` to the same v2 base it uses for all other routes. If the endpoint is wrong it only errors non-destructively — verify against the live API.
 
 **Change detection — manifest baseline.** Push tracks state in a TSV manifest at `$XDG_STATE_HOME/kdrive/<hash>.tsv` (falling back to `~/.local/state/kdrive/`), keyed by a hash of the (local root, remote root) pair. Each entry records size, local mtime, remote file ID, and remote mtime from the last sync. On a steady-state push the planner compares local size + mtime against the manifest: a file is unchanged, an overwrite, a new upload, or a delete — no remote listing required, because the manifest carries remote IDs.
 
@@ -198,15 +197,15 @@ On the first push to a non-empty remote (or with `--refresh`), `kdrive sync` boo
 | List dir | ✅ | pages until exhausted |
 | Stat | ✅ | |
 | Download | ✅ | full + range stream |
-| Upload | ✅ | single-shot ≤ 16 MB, parallel chunked session > 16 MB (HTTP/1.1 multi-conn); retries transient failures |
+| Upload | ✅ | single-shot ≤ 16 MB, parallel chunked session > 16 MB; retries transient failures |
 | Mkdir | ✅ | |
 | Delete | ✅ | soft-delete (trashable, recoverable) |
 | Rename | ✅ | |
 | Move | ✅ | |
 | Share | ✅ | get-or-create public link |
-| Chunked upload (> 16 MB) | ✅ | upload-session flow, 16 MB chunks, parallel HTTP/1.1 connections, per-chunk retry |
+| Chunked upload (> 16 MB) | ✅ | upload-session flow, 16 MB chunks, parallel requests, per-chunk retry |
 | Trash browsing / management | ✅ | `kdrive trash` (list/restore/purge/empty) |
-| xattrs for kDrive metadata | ❌ | roadmap |
+| xattrs for kDrive metadata | ✅ | read-only `user.kdrive.{id,created_at,mime_type}` (`getfattr -d`) |
 
 In-place rewrites through the mount (`echo > existing`, truncating edits) are committed on close: the working file is filled lazily and uploaded once the content is final, so the kernel's FLUSH/WRITE ordering can't drop data.
 
