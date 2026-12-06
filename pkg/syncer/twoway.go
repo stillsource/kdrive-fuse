@@ -54,8 +54,11 @@ func TwoWay(ctx context.Context, opts TwoWayOptions, files Remote, rootID int64,
 		local = nil
 	}
 	// A file new on both sides with the same size is taken as in sync; a
-	// differing size stays a conflict, so neither side silently wins.
-	adoptSameSize(m, idx, local)
+	// differing size stays a conflict, so neither side silently wins. Each
+	// adoption is printed, as the content is not compared; not on a first run,
+	// where every file would be.
+	firstRun := m.Len() == 0
+	adopted := adoptSameSize(m, idx, local)
 	healZeroRemoteIDs(m, idx)
 	plan := PlanTwoWay(local, idx, m)
 	if opts.NoDelete {
@@ -70,6 +73,15 @@ func TwoWay(ctx context.Context, opts TwoWayOptions, files Remote, rootID int64,
 	}
 	if err := GuardPullDeletes(plan.Pull, m.Len(), opts.DeleteThreshold, opts.Force); err != nil {
 		return TwoWayResult{}, err
+	}
+	if !firstRun {
+		verb := "adopted"
+		if opts.DryRun {
+			verb = "would adopt"
+		}
+		for _, rel := range adopted {
+			_, _ = fmt.Fprintf(out, "%s (same size): %s\n", verb, rel)
+		}
 	}
 	if opts.DryRun {
 		printTwoWayPlan(out, plan)

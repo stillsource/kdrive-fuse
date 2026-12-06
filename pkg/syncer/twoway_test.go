@@ -179,7 +179,7 @@ var _ = Describe("TwoWay", func() {
 	})
 
 	It("bootstraps from remote index when manifest is empty and classifies correctly", func() {
-		// Empty manifest — Bootstrap should seed it, preventing push of existing files.
+		// Empty manifest: Bootstrap should seed it, preventing push of existing files.
 		m := manifest.New()
 		saveManifest(m, mpath)
 
@@ -199,11 +199,12 @@ var _ = Describe("TwoWay", func() {
 		}
 		res, err := syncer.TwoWay(context.Background(), opts, files, 1, mpath, out)
 		Expect(err).NotTo(HaveOccurred())
-		// After bootstrap, existing.jpg is seen as in-sync — nothing to do.
+		// After bootstrap, existing.jpg is seen as in-sync: nothing to do.
 		Expect(res.Pushed).To(Equal(0))
 		Expect(res.Pulled).To(Equal(0))
 		Expect(res.Conflicts).To(Equal(0))
 		Expect(files.uploads).To(BeEmpty())
+		Expect(out.String()).NotTo(ContainSubstring("adopted"), "a first run adopts everything, silently")
 	})
 
 	It("adopts a new file present on both sides with the same size, on a later run too", func() {
@@ -229,6 +230,31 @@ var _ = Describe("TwoWay", func() {
 		e, ok := saved.Get("new.jpg")
 		Expect(ok).To(BeTrue())
 		Expect(e.RemoteID).To(Equal(int64(31)))
+		Expect(out.String()).To(ContainSubstring("adopted (same size): new.jpg\n"))
+		Expect(out.String()).NotTo(ContainSubstring("adopted (same size): ok.jpg"))
+	})
+
+	It("says it would adopt in dry-run, and saves nothing", func() {
+		m := manifest.New()
+		m.Set("ok.jpg", manifest.Entry{Size: 5, LocalMtime: 100, RemoteID: 30, RemoteMtime: 200})
+		saveManifest(m, mpath)
+
+		writeTempFileWithMtime(root, "ok.jpg", "hello", 100)
+		writeTempFile(root, "new.jpg", "brand new")
+		files.folders[1] = []domain.FileInfo{
+			{ID: 30, Name: "ok.jpg", Type: domain.FileTypeFile, Size: 5, LastModifiedAt: 200},
+			{ID: 31, Name: "new.jpg", Type: domain.FileTypeFile, Size: 9, LastModifiedAt: 300},
+		}
+		files.byID[30], files.byID[31] = files.folders[1][0], files.folders[1][1]
+
+		opts := syncer.TwoWayOptions{LocalRoot: root, Jobs: 1, DeleteThreshold: 0.5, DryRun: true}
+		_, err := syncer.TwoWay(context.Background(), opts, files, 1, mpath, out)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out.String()).To(ContainSubstring("would adopt (same size): new.jpg\n"))
+		saved, err := manifest.Load(mpath)
+		Expect(err).NotTo(HaveOccurred())
+		_, ok := saved.Get("new.jpg")
+		Expect(ok).To(BeFalse())
 	})
 
 	It("reports conflicts == 0 and no conflict line when there are no conflicts", func() {
