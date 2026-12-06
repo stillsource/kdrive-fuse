@@ -117,14 +117,17 @@ func filterDrift(items []PullItem, localIdx map[string]LocalFile, m *manifest.Ma
 // remote twin, so a pull into a tree that is already there does not skip them
 // on every run. A file of another size stays untracked: filterDrift keeps it.
 // shortcut: the API has no content hash, so same size counts as same content.
-func adoptSameSize(m *manifest.Manifest, idx map[string]remoteindex.Entry, local []LocalFile) {
+func adoptSameSize(m *manifest.Manifest, idx map[string]remoteindex.Entry, local []LocalFile) []string {
+	var adopted []string
 	for _, f := range local {
 		r, ok := idx[f.Rel]
 		if _, tracked := m.Get(f.Rel); tracked || !ok || r.Size != f.Size {
 			continue
 		}
 		m.Set(f.Rel, manifest.Entry{Size: r.Size, LocalMtime: f.Mtime, RemoteID: r.ID, RemoteMtime: r.Mtime})
+		adopted = append(adopted, f.Rel)
 	}
+	return adopted
 }
 
 func dropPullDeletes(items []PullItem) []PullItem {

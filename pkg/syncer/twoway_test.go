@@ -179,7 +179,7 @@ var _ = Describe("TwoWay", func() {
 	})
 
 	It("bootstraps from remote index when manifest is empty and classifies correctly", func() {
-		// Empty manifest — Bootstrap should seed it, preventing push of existing files.
+		// Empty manifest: Bootstrap should seed it, preventing push of existing files.
 		m := manifest.New()
 		saveManifest(m, mpath)
 
@@ -199,11 +199,12 @@ var _ = Describe("TwoWay", func() {
 		}
 		res, err := syncer.TwoWay(context.Background(), opts, files, 1, mpath, out)
 		Expect(err).NotTo(HaveOccurred())
-		// After bootstrap, existing.jpg is seen as in-sync — nothing to do.
+		// After bootstrap, existing.jpg is seen as in-sync: nothing to do.
 		Expect(res.Pushed).To(Equal(0))
 		Expect(res.Pulled).To(Equal(0))
 		Expect(res.Conflicts).To(Equal(0))
 		Expect(files.uploads).To(BeEmpty())
+		Expect(out.String()).NotTo(ContainSubstring("adopted"), "a first run adopts everything, silently")
 	})
 
 	It("adopts a new file present on both sides with the same size, on a later run too", func() {
@@ -229,6 +230,8 @@ var _ = Describe("TwoWay", func() {
 		e, ok := saved.Get("new.jpg")
 		Expect(ok).To(BeTrue())
 		Expect(e.RemoteID).To(Equal(int64(31)))
+		Expect(out.String()).To(ContainSubstring("adopted (same size): new.jpg\n"))
+		Expect(out.String()).NotTo(ContainSubstring("adopted (same size): ok.jpg"))
 	})
 
 	It("reports conflicts == 0 and no conflict line when there are no conflicts", func() {
