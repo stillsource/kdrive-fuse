@@ -1,5 +1,9 @@
 .PHONY: help test test-race test-coverage test-e2e test-e2e-live lint tidy build install clean
 
+# Same form as a release (no leading v), e.g. 1.0.6 or 1.0.6-2-gabc1234-dirty.
+VERSION ?= $(patsubst v%,%,$(shell git describe --tags --always --dirty 2>/dev/null || echo dev))
+LDFLAGS := -X main.version=$(VERSION)
+
 help:
 	@echo "Targets:"
 	@echo "  test           - run unit + integration tests"
@@ -41,8 +45,8 @@ tidy:
 
 build:
 	mkdir -p bin
-	go build -o bin/kdrive-fuse ./cmd/kdrive-fuse
-	go build -o bin/kdrive ./cmd/kdrive
+	go build -ldflags "$(LDFLAGS)" -o bin/kdrive-fuse ./cmd/kdrive-fuse
+	go build -ldflags "$(LDFLAGS)" -o bin/kdrive ./cmd/kdrive
 
 install: build
 	install -m 0755 bin/kdrive-fuse $${HOME}/bin/kdrive-fuse
