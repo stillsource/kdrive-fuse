@@ -173,7 +173,7 @@ The DI container builds the graph once at boot, so every flow below runs through
 
 **Change detection rationale:** the kDrive API exposes no content hash for already-uploaded files, so size + mtime is the change signal. A file present on both sides at the same size is treated as correct (uploads are hash-verified by kDrive on ingest). Use `--verify` for an explicit post-sync check.
 
-**Pull direction:** `PlanPull` classifies the remote index vs the manifest: new remote file → `PullDownload`, remote file gone → `PullDeleteLocal`. A download or a local delete that would lose a locally-modified file (differs from baseline) is skipped with a warning unless `--force`. A skipped local delete also untracks the file, so the next push uploads it as new. Before planning, an untracked local file with the size of its remote twin is adopted into the manifest (`adoptSameSize`), so a pull into an existing tree is quiet.
+**Pull direction:** `PlanPull` classifies the remote index vs the manifest: new remote file → `PullDownload`, remote file gone → `PullDeleteLocal`. A download or a local delete that would lose a locally-modified file (differs from baseline) is skipped with a warning unless `--force`. A skipped local delete also untracks the file, so the next push uploads it as new. Before planning, an untracked local file with the size of its remote twin is adopted into the manifest (`adoptSameSize`), so a pull into an existing tree does not skip it on every run. Each adoption is printed (`adopted (same size)`, or `would adopt` in dry-run), except on a first run, which adopts every same-size file.
 
 ### Data flow — read
 

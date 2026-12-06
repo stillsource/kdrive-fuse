@@ -156,9 +156,27 @@ var _ = Describe("Pull", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.Downloaded).To(Equal(0))
 		Expect(out.String()).NotTo(ContainSubstring("skip"))
+		Expect(out.String()).NotTo(ContainSubstring("adopt"), "a first pull adopts everything, silently")
 		m, err := os.ReadFile(mpath)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(m)).To(ContainSubstring("a.jpg"), "tracked, so the next pull is quiet")
+	})
+
+	It("prints an adoption on a later pull, and 'would adopt' in dry-run", func() {
+		old := manifest.New()
+		old.Set("gone.jpg", manifest.Entry{Size: 1, RemoteID: 99, RemoteMtime: 1})
+		Expect(old.Save(mpath)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(root, "a.jpg"), []byte("hello"), 0o644)).To(Succeed())
+
+		var dry strings.Builder
+		_, err := syncer.Pull(context.Background(), syncer.PullOptions{LocalRoot: root, Jobs: 1, NoDelete: true, DryRun: true}, rem, 1, mpath, &dry)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(dry.String()).To(ContainSubstring("would adopt (same size): a.jpg\n"))
+
+		var out strings.Builder
+		_, err = syncer.Pull(context.Background(), syncer.PullOptions{LocalRoot: root, Jobs: 1, NoDelete: true}, rem, 1, mpath, &out)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out.String()).To(ContainSubstring("adopted (same size): a.jpg\n"))
 	})
 
 	It("does not adopt a local file whose size differs from the remote", func() {

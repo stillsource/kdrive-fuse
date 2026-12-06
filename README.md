@@ -115,7 +115,7 @@ kdrive sync --verify
 
 | Flag | Description |
 |---|---|
-| `--pull` | Mirror remote → local instead of local → remote |
+| `--pull` | Mirror remote → local instead of local → remote. A local file with the size of its remote twin is taken as in sync and printed as `adopted (same size)`, except on a first run |
 | `--dry-run` | Classify and print the plan; change nothing |
 | `--no-delete` | Never delete on the destination |
 | `--force` | Override the deletion guard and the drift guards: a file changed on the other side gets overwritten |
