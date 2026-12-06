@@ -192,7 +192,7 @@ func (s *FilesService) sessionStart(ctx context.Context, in service.UploadInput,
 		req.Header.Set("Content-Type", "application/json")
 		req.ContentLength = int64(len(jsonBody))
 		return req, nil
-	}, "session start")
+	}, "session start", false)
 	if err != nil {
 		return "", err
 	}
@@ -227,7 +227,7 @@ func (s *FilesService) sessionChunk(ctx context.Context, token string, number, s
 		req.Header.Set("Content-Type", "application/octet-stream")
 		req.ContentLength = size
 		return req, nil
-	}, fmt.Sprintf("session chunk %d", number))
+	}, fmt.Sprintf("session chunk %d", number), true)
 	if err != nil {
 		return err
 	}
@@ -256,7 +256,7 @@ func (s *FilesService) sessionFinish(ctx context.Context, token string, totalChu
 		req.Header.Set("Content-Type", "application/json")
 		req.ContentLength = int64(len(jsonBody))
 		return req, nil
-	}, "session finish")
+	}, "session finish", false)
 	if err != nil {
 		return domain.FileInfo{}, err
 	}
@@ -305,8 +305,10 @@ func (s *FilesService) sessionCancel(ctx context.Context, token string) {
 // doSessionAttempt sends the POST that build() makes, on the upload client,
 // with transient retry (5xx / 429 / transport), for the single-shot upload and
 // every session step. build must make a fresh request each call so the body
-// replays on retry. On success the caller owns resp.Body.
-func (s *FilesService) doSessionAttempt(ctx context.Context, build func() (*http.Request, error), op string) (*http.Response, error) {
+// replays on retry. idempotent allows a replay after a request timeout too: true
+// only for a chunk, which the API accepts twice (checked live on 2026-12-06).
+// On success the caller owns resp.Body.
+func (s *FilesService) doSessionAttempt(ctx context.Context, build func() (*http.Request, error), op string, idempotent bool) (*http.Response, error) {
 	var lastErr error
 	backoff := s.client.initialBackoff
 	for attempt := 0; attempt <= s.client.maxRetries; attempt++ {
@@ -328,7 +330,7 @@ func (s *FilesService) doSessionAttempt(ctx context.Context, build func() (*http
 		resp, err := s.client.doUpload(req)
 		if err != nil {
 			lastErr = err
-			if !isRetryableError(ctx, err, false) {
+			if !isRetryableError(ctx, err, idempotent) {
 				s.client.observe(http.MethodPost, "error")
 				return nil, scerr.Wrap(domain.ErrServer, scerr.WithDetailf("%s transport", op), scerr.CausedBy(err))
 			}

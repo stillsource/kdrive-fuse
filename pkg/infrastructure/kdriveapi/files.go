@@ -294,7 +294,7 @@ func (s *FilesService) Upload(ctx context.Context, in service.UploadInput) (doma
 		req.Header.Set("Content-Type", "application/octet-stream")
 		req.ContentLength = in.Size
 		return req, nil
-	}, "POST /upload")
+	}, "POST /upload", false)
 	if err != nil {
 		return domain.FileInfo{}, err
 	}
