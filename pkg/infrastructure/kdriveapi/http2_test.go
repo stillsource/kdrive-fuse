@@ -58,7 +58,7 @@ var _ = Describe("a session chunk over HTTP/2", func() {
 		mux.HandleFunc("/2/drive/1234/upload/session/SESS/chunk", func(w http.ResponseWriter, r *http.Request) {
 			_ = readBody(r)
 			if chunks.Add(1) == 1 {
-				time.Sleep(200 * time.Millisecond) // stored, but answered late
+				time.Sleep(400 * time.Millisecond) // stored, but answered late
 			}
 			writeJSON(w, 200, `{}`)
 		})
@@ -75,7 +75,7 @@ var _ = Describe("a session chunk over HTTP/2", func() {
 		c := New(testToken, testDriveID,
 			WithBaseURL(srv.URL+"/2/drive"), WithUploadBaseURL(srv.URL+"/2/drive"),
 			WithLogger(slog.New(&recordingHandler{})), WithRetries(2, 5*time.Millisecond),
-			WithHTTPClient(srv.Client()), WithUploadTimeout(50*time.Millisecond),
+			WithHTTPClient(srv.Client()), WithUploadTimeout(100*time.Millisecond),
 			WithUploadParallelism(1))
 		content := []byte("0123456789") // 3 chunks
 		info, err := c.Files.Upload(context.Background(), service.UploadInput{

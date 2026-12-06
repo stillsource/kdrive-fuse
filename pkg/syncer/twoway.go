@@ -58,11 +58,7 @@ func TwoWay(ctx context.Context, opts TwoWayOptions, files Remote, rootID int64,
 	// adoption is printed, as the content is not compared; not on a first run,
 	// where every file would be.
 	firstRun := m.Len() == 0
-	for _, rel := range adoptSameSize(m, idx, local) {
-		if !firstRun {
-			_, _ = fmt.Fprintf(out, "adopted (same size): %s\n", rel)
-		}
-	}
+	adopted := adoptSameSize(m, idx, local)
 	healZeroRemoteIDs(m, idx)
 	plan := PlanTwoWay(local, idx, m)
 	if opts.NoDelete {
@@ -77,6 +73,15 @@ func TwoWay(ctx context.Context, opts TwoWayOptions, files Remote, rootID int64,
 	}
 	if err := GuardPullDeletes(plan.Pull, m.Len(), opts.DeleteThreshold, opts.Force); err != nil {
 		return TwoWayResult{}, err
+	}
+	if !firstRun {
+		verb := "adopted"
+		if opts.DryRun {
+			verb = "would adopt"
+		}
+		for _, rel := range adopted {
+			_, _ = fmt.Fprintf(out, "%s (same size): %s\n", verb, rel)
+		}
 	}
 	if opts.DryRun {
 		printTwoWayPlan(out, plan)

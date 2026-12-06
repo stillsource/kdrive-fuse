@@ -234,6 +234,29 @@ var _ = Describe("TwoWay", func() {
 		Expect(out.String()).NotTo(ContainSubstring("adopted (same size): ok.jpg"))
 	})
 
+	It("says it would adopt in dry-run, and saves nothing", func() {
+		m := manifest.New()
+		m.Set("ok.jpg", manifest.Entry{Size: 5, LocalMtime: 100, RemoteID: 30, RemoteMtime: 200})
+		saveManifest(m, mpath)
+
+		writeTempFileWithMtime(root, "ok.jpg", "hello", 100)
+		writeTempFile(root, "new.jpg", "brand new")
+		files.folders[1] = []domain.FileInfo{
+			{ID: 30, Name: "ok.jpg", Type: domain.FileTypeFile, Size: 5, LastModifiedAt: 200},
+			{ID: 31, Name: "new.jpg", Type: domain.FileTypeFile, Size: 9, LastModifiedAt: 300},
+		}
+		files.byID[30], files.byID[31] = files.folders[1][0], files.folders[1][1]
+
+		opts := syncer.TwoWayOptions{LocalRoot: root, Jobs: 1, DeleteThreshold: 0.5, DryRun: true}
+		_, err := syncer.TwoWay(context.Background(), opts, files, 1, mpath, out)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out.String()).To(ContainSubstring("would adopt (same size): new.jpg\n"))
+		saved, err := manifest.Load(mpath)
+		Expect(err).NotTo(HaveOccurred())
+		_, ok := saved.Get("new.jpg")
+		Expect(ok).To(BeFalse())
+	})
+
 	It("reports conflicts == 0 and no conflict line when there are no conflicts", func() {
 		m := manifest.New()
 		m.Set("ok.jpg", manifest.Entry{Size: 5, LocalMtime: 100, RemoteID: 30, RemoteMtime: 200})
