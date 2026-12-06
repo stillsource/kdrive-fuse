@@ -306,8 +306,8 @@ func (s *FilesService) sessionCancel(ctx context.Context, token string) {
 // with transient retry (5xx / 429 / transport), for the single-shot upload and
 // every session step. build must make a fresh request each call so the body
 // replays on retry. idempotent allows a replay after a request timeout too: true
-// only for a chunk, which the API accepts twice (checked live on 2026-12-06,
-// for a replay sent after the first reply, not while it is still in flight).
+// only for a chunk, which the API accepts twice, one after the other or at the
+// same time (checked live on 2026-12-06).
 // On success the caller owns resp.Body.
 func (s *FilesService) doSessionAttempt(ctx context.Context, build func() (*http.Request, error), op string, idempotent bool) (*http.Response, error) {
 	var lastErr error

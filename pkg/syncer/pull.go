@@ -57,7 +57,8 @@ func Pull(ctx context.Context, opts PullOptions, files PullPort, rootID int64, m
 		local = nil // fresh pull into a not-yet-existing directory
 	}
 
-	adoptSameSize(m, idx, local)
+	firstRun := m.Len() == 0
+	adopted := adoptSameSize(m, idx, local)
 	items := PlanPull(idx, m)
 	baseline := m.Len() // before filterDrift untracks the files it keeps
 	if !opts.Force {
@@ -69,6 +70,7 @@ func Pull(ctx context.Context, opts PullOptions, files PullPort, rootID int64, m
 	if err := GuardPullDeletes(items, baseline, opts.DeleteThreshold, opts.Force); err != nil {
 		return PullResult{}, err
 	}
+	printAdopted(out, adopted, firstRun, opts.DryRun)
 	if opts.DryRun {
 		printPullPlan(out, items)
 		return PullResult{}, nil
@@ -128,6 +130,21 @@ func adoptSameSize(m *manifest.Manifest, idx map[string]remoteindex.Entry, local
 		adopted = append(adopted, f.Rel)
 	}
 	return adopted
+}
+
+// printAdopted prints each adoption, as the content is not compared. A first
+// run prints nothing: there, every same-size file is adopted.
+func printAdopted(out io.Writer, adopted []string, firstRun, dryRun bool) {
+	if firstRun {
+		return
+	}
+	verb := "adopted"
+	if dryRun {
+		verb = "would adopt"
+	}
+	for _, rel := range adopted {
+		_, _ = fmt.Fprintf(out, "%s (same size): %s\n", verb, rel)
+	}
 }
 
 func dropPullDeletes(items []PullItem) []PullItem {
