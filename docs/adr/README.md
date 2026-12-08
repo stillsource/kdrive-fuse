@@ -6,7 +6,7 @@ explicit status — so the reasoning survives even as the code changes.
 - ADRs are immutable once accepted. A decision that changes gets a **new** ADR
   that supersedes the old one (mark the old one `Superseded by NNNN`).
 - ADRs are **not** a description of the current code. The living architecture
-  reference is [`CLAUDE.md`](../../CLAUDE.md); the user-facing surface is
+  reference is [`DESIGN.md`](../../DESIGN.md); the user-facing surface is
   [`README.md`](../../README.md); planned work is [`ROADMAP.md`](../../ROADMAP.md).
 - Step-by-step implementation plans are disposable scaffolding and are **not**
   kept in the repo (see `.gitignore`).
