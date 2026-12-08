@@ -46,19 +46,38 @@ Clean architecture, layered under `pkg/`; dependencies point inward
 - `pkg/appconfig` — shared `KDRIVE_*` env loader used by both binaries.
 - `cmd/kdrive-fuse`, `cmd/kdrive` — thin entry points.
 
-See [`CLAUDE.md`](./CLAUDE.md) for the full package map and the hard-won kDrive
-API quirks.
+See [`DESIGN.md`](./DESIGN.md) for the full package map and the data flows, and
+[`CLAUDE.md`](./CLAUDE.md) for the hard-won kDrive API quirks.
 
 ## Conventions
 
-- New code ships with Ginkgo v2 + Gomega tests. The coverage gate is **≥ 90 % on
-  `./pkg/...`** (the logic layers; `cmd` is composition glue), enforced by CI.
+- New code ships with Ginkgo v2 + Gomega specs. A white-box test of a small pure
+  helper may stay in plain `testing` (as in `kdriveapi/internal/hash`). The
+  coverage gate is **≥ 90 % on `./pkg/...`** (the logic layers; `cmd` is
+  composition glue), enforced by CI.
 - Use cases depend on `pkg/service` ports, never on `kdriveapi` directly — keep
   the concrete client out of consumer-facing signatures so flows stay mockable.
 - Typed errors via `pkg/domain` sentinels; never format an error with a URL that
   carries a token (the API tests assert tokens never leak).
 - Validate names and ids at the boundary (`pkg/domain/validate.go`) before any
   HTTP call.
+
+## Manual live test
+
+To try a change against the real API without touching your own mount, run a
+second daemon on its own mount point and cache. The cache holds a lock on its
+directory, so it can't share the cache of a running daemon.
+
+```bash
+make build
+mkdir -p /tmp/kd/mnt /tmp/kd/cache
+KDRIVE_MOUNT=/tmp/kd/mnt KDRIVE_DISK_CACHE_DIR=/tmp/kd/cache ./bin/kdrive-fuse &
+# ... test, then delete what you created and purge it: ./bin/kdrive trash purge <id> --yes
+fusermount3 -u /tmp/kd/mnt   # the daemon exits once unmounted
+```
+
+Stop it by unmounting. A `pkill` on the binary name also kills the daemon that
+serves your real mount.
 
 ## Commit messages
 
@@ -72,5 +91,5 @@ messages, docs, and PR descriptions in **English**, and do **not** add a
 1. `make test-race` and `make test-e2e` green
 2. `make lint` green (0 issues)
 3. Coverage stays ≥ 90 % on `./pkg/...`
-4. Update `ROADMAP.md` (and `README.md` / `CLAUDE.md`) when scope or behavior
-   changes
+4. Update `ROADMAP.md` (and `README.md` / `DESIGN.md` / `CLAUDE.md`) when scope or
+   behavior changes
