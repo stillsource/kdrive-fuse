@@ -310,6 +310,7 @@ func (s *FilesService) Upload(ctx context.Context, in service.UploadInput) (doma
 		)
 	}
 	s.client.addUploaded(in.Size)
+	reportProgress(in, in.Size)
 	return out.Data, nil
 }
 

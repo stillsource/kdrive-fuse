@@ -98,7 +98,11 @@ func (s *FilesService) uploadSessionParallel(
 					scerr.WithDetailf("upload session: hash chunk %d", n), scerr.CausedBy(err))
 			}
 			chunkHashes[n-1] = chunkHash
-			return s.sessionChunk(gCtx, token, n, clen, chunkHash, buf)
+			if err := s.sessionChunk(gCtx, token, n, clen, chunkHash, buf); err != nil {
+				return err
+			}
+			reportProgress(in, clen)
+			return nil
 		})
 	}
 
@@ -151,6 +155,7 @@ func (s *FilesService) uploadSessionSequential(
 			s.sessionCancel(ctx, token)
 			return domain.FileInfo{}, err
 		}
+		reportProgress(in, clen)
 		remaining -= clen
 	}
 
@@ -359,4 +364,11 @@ func (s *FilesService) doSessionAttempt(ctx context.Context, build func() (*http
 	}
 	s.client.observe(http.MethodPost, "error")
 	return nil, scerr.Wrap(domain.ErrServer, scerr.WithDetailf("%s retries exhausted", op), scerr.CausedBy(lastErr))
+}
+
+// reportProgress tells the caller that the server accepted n more bytes.
+func reportProgress(in service.UploadInput, n int64) {
+	if in.Progress != nil {
+		in.Progress(n)
+	}
 }

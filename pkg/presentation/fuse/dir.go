@@ -166,6 +166,7 @@ func (d *DirNode) Create(ctx context.Context, name string, _ uint32, _ uint32, o
 	}
 	// Linked like in Open, so an ftruncate before close reaches the buffer.
 	wh.node = node
+	wh.progress = d.kdfs.UploadProgress
 	node.wh = wh
 
 	out.Mode = 0o644 | syscall.S_IFREG

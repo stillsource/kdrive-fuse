@@ -20,6 +20,7 @@ import (
 
 	"github.com/stillsource/kdrive-fuse/cmd/kdrive-fuse/config"
 	"github.com/stillsource/kdrive-fuse/pkg/appconfig"
+	"github.com/stillsource/kdrive-fuse/pkg/infrastructure/desktopnotify"
 	"github.com/stillsource/kdrive-fuse/pkg/infrastructure/di"
 	"github.com/stillsource/kdrive-fuse/pkg/infrastructure/metrics"
 )
@@ -74,6 +75,12 @@ func main() {
 				log.Error("metrics server", "err", err)
 			}
 		}()
+	}
+	if mnt.UploadNotify {
+		if _, err := exec.LookPath("notify-send"); err != nil {
+			log.Warn("KDRIVE_UPLOAD_NOTIFY is set but notify-send is missing: no notification will show", "err", err)
+		}
+		dicfg.UploadProgress = desktopnotify.Progress
 	}
 	c := di.NewContainer(dicfg)
 	root, err := c.RootNode()

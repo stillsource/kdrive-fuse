@@ -191,6 +191,7 @@ func (f *FileNode) Open(_ context.Context, flags uint32) (fs.FileHandle, uint32,
 		return nil, 0, syscall.EIO
 	}
 	wh.node = f
+	wh.progress = f.kdfs.UploadProgress
 	// Don't seed here. O_TRUNC is often delivered as a separate Setattr the
 	// kernel sends around Open (so it may be absent from these flags); a zero
 	// size means the file is empty or already truncated. In both cases the
@@ -275,7 +276,8 @@ type writeHandle struct {
 	name           string
 	tmp            *os.File
 	onUploaded     func(domain.FileInfo)
-	node           *FileNode // set by Open; lets a late Setattr truncate this handle
+	node           *FileNode      // set by Open; lets a late Setattr truncate this handle
+	progress       UploadProgress // KDriveFS.UploadProgress
 	mu             sync.Mutex
 	uploaded       bool  // the server holds the current buffer
 	wrote          bool  // at least one Write happened
@@ -441,7 +443,16 @@ func (h *writeHandle) commitLocked(ctx context.Context) syscall.Errno {
 		Conflict:       conflict,
 		ModifiedAt:     h.mtime,
 	}
+	var end func(error)
+	if h.progress != nil {
+		var sent atomic.Int64
+		in.Progress = func(n int64) { sent.Add(n) }
+		end = h.progress(h.name, stat.Size(), sent.Load)
+	}
 	info, err := h.commit.Execute(ctx, in, h.parentID)
+	if end != nil {
+		end(err)
+	}
 	if err != nil {
 		slog.Error("commit upload",
 			"name", h.name,
