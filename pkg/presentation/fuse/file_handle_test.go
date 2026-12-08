@@ -190,6 +190,32 @@ var _ = Describe("writeHandle", func() {
 		Expect(fake.GetUploadCalls()).To(BeEmpty())
 	})
 
+	It("reports the bytes the server accepted to the progress hook, then the result", func() {
+		fake.UploadStub = func(_ context.Context, in service.UploadInput) (domain.FileInfo, error) {
+			in.Progress(3) // the adapter reports each accepted part
+			in.Progress(1)
+			return domain.FileInfo{ID: 99, Name: in.Name, Size: in.Size}, nil
+		}
+		wh := newWH(1, 0, "big.bin", nil)
+		var gotName string
+		var gotSize, doneAtEnd int64
+		ended := false
+		wh.progress = func(name string, size int64, done func() int64) func(error) {
+			gotName, gotSize = name, size
+			return func(err error) {
+				Expect(err).NotTo(HaveOccurred())
+				doneAtEnd, ended = done(), true
+			}
+		}
+
+		_, _ = wh.Write(ctx, []byte("data"), 0)
+		Expect(wh.Flush(ctx)).To(BeZero())
+		Expect(gotName).To(Equal("big.bin"))
+		Expect(gotSize).To(Equal(int64(4)))
+		Expect(ended).To(BeTrue())
+		Expect(doneAtEnd).To(Equal(int64(4)))
+	})
+
 	It("surfaces upload errors on Flush (so close() fails)", func() {
 		fake.UploadStub = func(_ context.Context, _ service.UploadInput) (domain.FileInfo, error) {
 			return domain.FileInfo{}, domain.ErrServer

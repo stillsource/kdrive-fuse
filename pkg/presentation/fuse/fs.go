@@ -53,7 +53,15 @@ type KDriveFS struct {
 	// system default, often a tmpfs in RAM: a multi-GB copy into the mount
 	// would then use as much memory.
 	TempDir string
+
+	// UploadProgress, when set, follows each commit. Nil turns it off.
+	UploadProgress UploadProgress
 }
+
+// UploadProgress is called as a commit starts. done returns the bytes the
+// server has accepted so far. The returned func gets the commit result; it
+// runs under the handle lock, so it must not block.
+type UploadProgress func(name string, size int64, done func() int64) (end func(err error))
 
 // NewKDriveFS is the FUSE composition root: it builds the listing cache and
 // wires every use case over the given remote client and content cache.

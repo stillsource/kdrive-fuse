@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -805,5 +806,77 @@ var _ = Describe("FilesService.Upload — parallel chunked session", func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(attemptsByChunk["1"]).To(Equal(2)) // chunk 1 retried once
+	})
+})
+
+var _ = Describe("FilesService.Upload: progress", func() {
+	// sessionRoutes serves a session whose chunk 2 fails when failSecond is set.
+	sessionRoutes := func(fx *testFixture, failSecond bool) {
+		fx.Mux.HandleFunc("/2/drive/1234/upload/session/start", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, `{"data":{"token":"GSESS"}}`)
+		})
+		fx.Mux.HandleFunc("/2/drive/1234/upload/session/GSESS/chunk", func(w http.ResponseWriter, r *http.Request) {
+			if failSecond && r.URL.Query().Get("chunk_number") == "2" {
+				writeJSON(w, http.StatusBadRequest, `{"result":"error"}`)
+				return
+			}
+			writeJSON(w, http.StatusOK, `{}`)
+		})
+		fx.Mux.HandleFunc("/2/drive/1234/upload/session/GSESS/finish", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, `{"data":{"file":{"id":300,"name":"g.bin","size":10,"type":"file"}}}`)
+		})
+		fx.Mux.HandleFunc("/2/drive/1234/upload/session/GSESS", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, `{}`)
+		})
+	}
+	upload := func(fx *testFixture, body io.ReadSeeker) (int64, error) {
+		var sent atomic.Int64
+		_, err := fx.Client.Files.Upload(context.Background(), service.UploadInput{
+			ParentID: 7, Name: "g.bin", Body: body, Size: 10,
+			Progress: func(n int64) { sent.Add(n) },
+		})
+		return sent.Load(), err
+	}
+
+	It("reports every accepted chunk of a parallel session", func() {
+		withSmallChunks(4, 4)
+		fx := newTestFixture(WithUploadParallelism(4))
+		DeferCleanup(fx.Server.Close)
+		sessionRoutes(fx, false)
+		sent, err := upload(fx, bytes.NewReader([]byte("0123456789")))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sent).To(Equal(int64(10)))
+	})
+
+	It("reports every accepted chunk of a sequential session", func() {
+		withSmallChunks(4, 4)
+		fx := newTestFixture()
+		DeferCleanup(fx.Server.Close)
+		sessionRoutes(fx, false)
+		sent, err := upload(fx, &nonReaderAt{r: bytes.NewReader([]byte("0123456789"))})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sent).To(Equal(int64(10)))
+	})
+
+	It("does not count a rejected chunk", func() {
+		withSmallChunks(4, 4)
+		fx := newTestFixture()
+		DeferCleanup(fx.Server.Close)
+		sessionRoutes(fx, true)
+		sent, err := upload(fx, &nonReaderAt{r: bytes.NewReader([]byte("0123456789"))})
+		Expect(err).To(HaveOccurred())
+		Expect(sent).To(Equal(int64(4))) // chunk 1 only
+	})
+
+	It("reports a single-shot upload once it is accepted", func() {
+		fx := newTestFixture()
+		DeferCleanup(fx.Server.Close)
+		fx.Mux.HandleFunc("/2/drive/1234/upload", func(w http.ResponseWriter, r *http.Request) {
+			_ = readBody(r)
+			writeJSON(w, http.StatusOK, `{"data":{"id":301,"name":"g.bin","size":10,"type":"file"}}`)
+		})
+		sent, err := upload(fx, bytes.NewReader([]byte("0123456789")))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sent).To(Equal(int64(10)))
 	})
 })

@@ -32,6 +32,7 @@ func (c *Container) KDriveFS() (*fuse.KDriveFS, error) {
 		}
 		c.kdfs = fuse.NewKDriveFS(c.Client().Files, c.cfg.CacheTTL, content, c.cfg.ReadOnly)
 		c.kdfs.TempDir = tempDir
+		c.kdfs.UploadProgress = c.cfg.UploadProgress
 	}
 	return c.kdfs, nil
 }

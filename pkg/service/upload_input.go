@@ -22,4 +22,7 @@ type UploadInput struct {
 	// ModifiedAt is the modification time to give the file (Unix seconds).
 	// Zero means now.
 	ModifiedAt int64
+	// Progress, when set, gets the size of each part the server accepted.
+	// Session chunks upload in parallel, so it must be safe for concurrent use.
+	Progress func(n int64)
 }

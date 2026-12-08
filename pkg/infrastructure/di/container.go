@@ -52,6 +52,9 @@ type Config struct {
 	// Metrics is an optional metrics registry. nil disables metrics collection.
 	Metrics *metrics.Registry
 
+	// UploadProgress optionally follows each FUSE commit. nil turns it off.
+	UploadProgress fuse.UploadProgress
+
 	// UploadParallelism is the number of concurrent chunk uploads for files
 	// using the upload-session flow. 0 keeps the client default (4).
 	UploadParallelism int

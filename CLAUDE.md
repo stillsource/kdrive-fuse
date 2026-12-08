@@ -34,7 +34,7 @@ Required: `KDRIVE_API_TOKEN`, `KDRIVE_DRIVE_ID`.
 Optional: `KDRIVE_ROOT_FOLDER_ID` (default `1`), `KDRIVE_BASE_URL`, `KDRIVE_UPLOAD_BASE_URL`, `KDRIVE_CACHE_TTL_SECONDS` (default `30`), `KDRIVE_DISK_CACHE_DIR` (default `~/.cache/kdrive-fuse`; forced to `0700` with `0600` files, the daemon refuses to start if it can't; its `uploads/` subdir holds the working files of open writes; the ones a crash left are dropped at start), `KDRIVE_DISK_CACHE_MAX_GB` (default `2`), `KDRIVE_READONLY` (default `false`; set to `1` or `true` to reject all writes with EROFS), `KDRIVE_LOG_FORMAT` (default `text`; set to `json` for structured jq-friendly logs), `KDRIVE_METRICS_ADDR` (default empty/off; set to e.g. `:9090` to serve a Prometheus `/metrics` side-car — daemon only), `KDRIVE_WALK_PARALLELISM` (default `8`; concurrent listings when `kdrive search` walks the tree), `KDRIVE_UPLOAD_PARALLELISM` (default `4`; concurrent chunk uploads for the chunked upload-session path — files > 16 MB; runs on the stdlib default HTTP transport, whose connection pool aggregates bandwidth across the parallel chunk requests — do NOT force HTTP/1.1, it breaks the upload host connection).
 
 Daemon-only env (loaded by `cmd/kdrive-fuse/config`):
-Required: `KDRIVE_MOUNT`.
+Required: `KDRIVE_MOUNT`. Optional: `KDRIVE_UPLOAD_NOTIFY` (default `false`; shows the progress of uploads from 64 MiB in a desktop notification, see `pkg/infrastructure/desktopnotify`).
 
 Binary config for the daemon lives in `~/.config/kdrive-fuse/env` (loaded by systemd `EnvironmentFile`).
 
@@ -84,6 +84,9 @@ pkg/infrastructure/             the adapters — concrete implementations of the
 ├── contentcache/disk.go        DiskCache — LRU disk cache keyed by (fileID, last_modified_at);
 │                               NewDiskCache(dir, maxBytes, files service.FileReader, obs cacheObserver)
 │                               obs (optional, nil = off) gets CacheHit/CacheMiss/SetCacheBytes events
+├── desktopnotify/progress.go  Progress: upload progress in a notify-send notification (KDRIVE_UPLOAD_NOTIFY),
+│                               wired through di.Config.UploadProgress; counts the bytes the server accepted
+│                               (UploadInput.Progress)
 ├── metrics/metrics.go          Registry — stdlib zero-dep Prometheus text-exposition collector
 │                               (mutex-guarded counters + cache-bytes gauge) + Handler(); New().
 │                               *metrics.Registry satisfies the small metricsSink / cacheObserver
@@ -130,7 +133,7 @@ pkg/presentation/cli/           CLI presentation layer — subcommand dispatcher
 └── trash.go                    runTrash — browse and manage kDrive trash (list/restore/purge/empty); trashBackend seam; trasher interface
 cmd/kdrive-fuse/                FUSE daemon entry point
 ├── main.go                     --version + signal handling; loads appconfig + config.LoadFUSE → di.NewContainer → fs.Mount
-└── config/env.go               mount-only config: FUSE{Mount} loaded from KDRIVE_MOUNT
+└── config/env.go               daemon-only config: FUSE{Mount, UploadNotify} loaded from KDRIVE_MOUNT, KDRIVE_UPLOAD_NOTIFY
 cmd/kdrive/                     CLI binary entry point
 └── main.go                     os.Args[1:] → cli.Run
 ```
@@ -139,7 +142,7 @@ cmd/kdrive/                     CLI binary entry point
 
 - **Clean architecture / ports & adapters**: `pkg/usecase` types depend only on the `pkg/service` interfaces (ports), never on `kdriveapi` directly. `pkg/infrastructure/kdriveapi` is one adapter that satisfies those ports; swapping the backend means writing a new adapter, not touching use cases.
 - **Composition roots**: `pkg/infrastructure/di` is the application composition root — `NewContainer(Config)` builds and memoizes the whole graph (API client → content cache → FUSE filesystem → root node) with lazy getters. It delegates the use-case wiring to `fuse.NewKDriveFS`, which is the FUSE composition root that constructs the listing cache and every use case over the client + content cache. `main.go` just fills a `di.Config` and asks for `RootNode()`.
-- **Shared config**: `pkg/appconfig` provides a single `Load()` function that both `cmd/kdrive-fuse` and `cmd/kdrive` use to read the shared `KDRIVE_*` env vars. `Load()` first auto-loads an env file (`$XDG_CONFIG_HOME/kdrive-fuse/env`, the systemd unit's file, or the path in `KDRIVE_ENV_FILE`; never a working-directory `.env`, which a planted file could use to redirect the token) via a tiny stdlib parser (`dotenv.go`, systemd `EnvironmentFile` style: `KEY=VALUE`, `#` comments, optional `export`/quotes, values literal so no inline-comment stripping), then composes `envconfig.MultiLookuper(OsLookuper(), MapLookuper(fileVars))` so **real env vars always win over the file**. A missing default file is fine; a missing explicit `KDRIVE_ENV_FILE` is an error. `Load` then refuses an empty token and a base URL that is not https (plain http only to a loopback host). The daemon additionally loads `cmd/kdrive-fuse/config.LoadFUSE()` for `KDRIVE_MOUNT`, which is mount-specific and not needed by the CLI.
+- **Shared config**: `pkg/appconfig` provides a single `Load()` function that both `cmd/kdrive-fuse` and `cmd/kdrive` use to read the shared `KDRIVE_*` env vars. `Load()` first auto-loads an env file (`$XDG_CONFIG_HOME/kdrive-fuse/env`, the systemd unit's file, or the path in `KDRIVE_ENV_FILE`; never a working-directory `.env`, which a planted file could use to redirect the token) via a tiny stdlib parser (`dotenv.go`, systemd `EnvironmentFile` style: `KEY=VALUE`, `#` comments, optional `export`/quotes, values literal so no inline-comment stripping), then composes `envconfig.MultiLookuper(OsLookuper(), MapLookuper(fileVars))` so **real env vars always win over the file**. A missing default file is fine; a missing explicit `KDRIVE_ENV_FILE` is an error. `Load` then refuses an empty token and a base URL that is not https (plain http only to a loopback host). The daemon additionally loads `cmd/kdrive-fuse/config.LoadFUSE()` for `KDRIVE_MOUNT` and `KDRIVE_UPLOAD_NOTIFY`, which the CLI does not need.
 - **Services pattern** (inspired by `google/go-github`) inside the API adapter: `client.Files.List(ctx, id)`, `client.Shares.Publish(ctx, id)`.
 - **Functional options** (inspired by `slack-go`): `kdriveapi.New(token, driveID, WithBaseURL(...), WithLogger(...), ...)`.
 - **Typed errors with `scality/go-errors`** in `pkg/domain`: sentinels + automatic stack traces + structured properties. Callers check with `errors.Is(err, domain.ErrNotFound)`.

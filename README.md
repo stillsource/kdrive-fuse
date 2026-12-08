@@ -63,6 +63,7 @@ export KDRIVE_READONLY="1"                       # mount read-only (reject all w
 export KDRIVE_LOG_FORMAT="text"                  # log format: text (default) or json (jq-friendly)
 export KDRIVE_METRICS_ADDR=":9090"               # serve Prometheus /metrics on this addr (off by default)
 export KDRIVE_UPLOAD_PARALLELISM="4"             # parallel chunk connections for files > 16 MB (default 4)
+export KDRIVE_UPLOAD_NOTIFY="1"                  # desktop notification with the progress of uploads from 64 MiB (daemon only, needs notify-send)
 
 kdrive-fuse
 ```
